@@ -1,0 +1,99 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+/dev-dist/
+*.local
+
+# Accidental copied Git metadata (keep existing tracked backup pending owner review)
+/git/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+# Bảo mật
+.env
+.env.local
+.vercel
+.env*.local
+backup_*.sql
+supabase/seed.sql
+supabase.exe
+
+# Local worktrees / generated recovery artifacts
+.worktrees/
+database_backups/
+affected-users-*.csv
+affected-users-*.txt
+restore-profile-grades-report-*.json
+The string is missing the terminator*
+
+# Local audit/restore scripts
+scripts/audit-profile-data-loss.mjs
+scripts/download-latest-r2-backup.mjs
+scripts/export-affected-user-emails.mjs
+scripts/restore-profile-grades-from-backup.mjs
+
+# Disabled subscription / premium experiment files
+components/AdminSubscriptions.tsx
+components/SubscriptionUpgradeModal.tsx
+utils/subscriptionDb.ts
+utils/subscriptionPlans.ts
+supabase/migrations/20260602090000_create_subscriptions_and_payment_requests.sql
+supabase/migrations/20260602120000_create_payment_request_rpc.sql
+
+# Supabase local temp state
+supabase/.temp/
+
+# Cloudflare local state and generated D1 seed data
+.wrangler/
+cloudflare/.wrangler/
+cloudflare/.dev.vars
+.cache/cloudflare/
+.cache/schedule-reconcile/
+.cache/
+.scholarship-private/
+*-PRIVATE.json
+*.private.json
+*.private.xlsx
+.scholarship-exports/
+HUB-Scholarship-*.png
+scholarship-qa-state.json
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Local Cloudflare candidate bundles and browser session profiles
+.candidate-dry-run/
+.auth-candidate-dry-run/
+cloudflare/.candidate-dry-run/
+cloudflare/.auth-candidate-dry-run/
+.hub-session-profile/
+
+# Local authentication migration manifests and generated imports
+cloudflare/.env.auth-migration-e2e-local
+cloudflare/auth-migration-manifest/*.csv
+cloudflare/auth-migration-manifest/generated/*.sql
+cloudflare/wrangler.auth-migration-e2e-local.jsonc
+cloudflare/wrangler.auth-migration-local.jsonc
+
+# Generated Wrangler declarations
+cloudflare/*-worker-configuration.d.ts
+cloudflare/worker-configuration.d.ts
+
+cloudflare/auth-migration-local/

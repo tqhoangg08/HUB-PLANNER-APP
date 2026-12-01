@@ -1,0 +1,150 @@
+name: Approved Public-only production release
+
+on:
+  workflow_dispatch:
+    inputs:
+      approve_public_release:
+        description: Explicit Public-only release request (not Auth, migration or backfill)
+        type: boolean
+        required: true
+        default: false
+      approved_sha:
+        description: Full 40-character main HEAD SHA approved separately
+        type: string
+        required: true
+      v478_assets_run_id:
+        description: Run ID containing the independently reviewed v478-frontend-assets-privacy artifact
+        type: string
+        required: true
+      v478_assets_artifact_id:
+        description: Exact GitHub Actions artifact ID from the approved source run
+        type: string
+        required: true
+      v478_assets_github_zip_sha256:
+        description: SHA-256 of the raw GitHub Artifact API ZIP wrapper
+        type: string
+        required: true
+      v478_assets_manifest_sha256:
+        description: Independently approved SHA-256 of the exact v478 privacy derivative manifest bytes
+        type: string
+        required: true
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read # Read protected environment metadata; no deployment/admin write grant.
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main' && inputs.approve_public_release == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4; verified by independent CI
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # Offline golden tests require their pinned historical baseline.
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4; verified by independent CI
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+
+      - name: Verify owner dispatch, current main SHA and protected environment (not final approval)
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-public-release-approval.mjs --preflight
+
+      - run: npm run test:advisor
+      - name: Text-first schema, authorization, publication and revision regressions
+        run: node --test --experimental-strip-types tests/ai-text-documents.test.ts
+      - name: School announcement CRUD, crawler, Highlight, push and migration release regressions
+        run: node --test --experimental-strip-types tests/admin-announcements.test.ts tests/announcement-d1-authority.test.ts tests/cloudflare-announcements-model.test.ts tests/push-delivery-write-optimization.test.ts tests/announcement-release-schema.test.mjs
+      - run: npm run typecheck
+      - run: npm run cf:typecheck
+
+      - name: Run full test suite
+        run: |
+          npm test
+          node --test scripts/hub-roster-parser.test.mjs tools/hub-devtools-snippets/hk1-course-schedule-audit.test.mjs
+
+      - name: Build frontend assets
+        run: npm run build
+
+      - name: Package verified v478 privacy derivative assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_RUN_ID: ${{ inputs.v478_assets_run_id }}
+          ASSET_ARTIFACT_ID: ${{ inputs.v478_assets_artifact_id }}
+          ASSET_GITHUB_ZIP_SHA256: ${{ inputs.v478_assets_github_zip_sha256 }}
+          ASSET_MANIFEST_SHA256: ${{ inputs.v478_assets_manifest_sha256 }}
+        run: python3 scripts/verify-and-package-v478-artifact.py consume dist
+
+      - run: git diff --check HEAD^ HEAD
+
+  release-public:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: public-production
+    permissions:
+      contents: read
+      actions: read
+      checks: read # Short-lived GITHUB_TOKEN only; PAT does not need Checks.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4; verified by independent CI
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4; verified by independent CI
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Package verified v478 privacy derivative assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_RUN_ID: ${{ inputs.v478_assets_run_id }}
+          ASSET_ARTIFACT_ID: ${{ inputs.v478_assets_artifact_id }}
+          ASSET_GITHUB_ZIP_SHA256: ${{ inputs.v478_assets_github_zip_sha256 }}
+          ASSET_MANIFEST_SHA256: ${{ inputs.v478_assets_manifest_sha256 }}
+        run: python3 scripts/verify-and-package-v478-artifact.py consume dist
+      - name: Verify live settings and schema without applying migrations
+        id: public-preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PUBLIC_RELEASE_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.PUBLIC_RELEASE_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/check-public-release-state.mjs --predeploy
+
+      # Final mandatory guard immediately before deploy; there is no bypass input.
+      - name: Verify solo owner approval, live protections and exact-SHA CI
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_GITHUB_READ_TOKEN: ${{ secrets.PUBLIC_RELEASE_GITHUB_READ_TOKEN }}
+        run: node scripts/check-public-release-approval.mjs
+
+      - name: Deploy Public Worker and frontend assets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PUBLIC_RELEASE_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.PUBLIC_RELEASE_CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --config cloudflare/wrangler.jsonc --keep-vars
+
+      # A successful upload is not proof of the effective serving percentage.
+      # Read the actual traffic version and its bindings; never retry or auto-rollback.
+      - name: Verify serving Public version preserves V2 100 percent and document flags remain OFF
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PUBLIC_RELEASE_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.PUBLIC_RELEASE_CLOUDFLARE_ACCOUNT_ID }}
+          PUBLIC_RELEASE_VERSION_BEFORE: ${{ steps.public-preflight.outputs.public_version_before }}
+        run: node scripts/check-public-release-state.mjs --postdeploy

@@ -1,0 +1,44 @@
+{
+  "verifiedAt": "2026-10-19T07:18:06Z",
+  "metadataObservedAt": "2026-10-19T07:18:06Z",
+  "finalBrowserRecheck": {
+    "status": "NOT_VERIFIED_WORK_SETTINGS_DISABLED",
+    "error": "Local browser use is disabled in Work settings",
+    "ownerAction": "Restore permitted Browser Use and recheck live version/traffic before release; do not bypass permissions."
+  },
+  "previousVersion": "e17bfe9f-5aa8-45e8-88fe-9fc63c26b2a3",
+  "version": "77374643-bb94-420a-ab4c-fd456fca516d",
+  "worker": "hub-planner-public-dev-api",
+  "account": "6cd8bac6009a55f96bdf9df7c2057548",
+  "runId": "39129116442",
+  "sha": "cc7c8222d7c039912bb6b882b0ea5372cb645c6e",
+  "url": "https://github.com/tqhoangg08/HUB-PLANNER/actions/runs/39129116442",
+  "deploymentId": "285670d3-1fd6-46c6-b81d-1566e194440a",
+  "deploymentCreatedOn": "2026-10-18T13:01:06.700755Z",
+  "versionCreatedOn": "2026-10-18T13:01:05.7517Z",
+  "releaseJob": {
+    "id": 117681032735,
+    "startedAt": "2026-10-18T13:00:29Z",
+    "completedAt": "2026-10-18T13:01:15Z"
+  },
+  "traffic": [
+    {
+      "versionId": "77374643-bb94-420a-ab4c-fd456fca516d",
+      "percentage": 100
+    }
+  ],
+  "verificationMethod": "Existing authenticated Chrome Dashboard; UI-rendered active deployment and Dashboard-issued deployments/versions response bodies; GitHub GET run/job metadata and successful approval/deploy/postflight log receipts. No API replay, SQL, credentials extraction or OAuth refresh.",
+  "checks": {
+    "ownerReleaseReceipt": true,
+    "releaseShaAncestorOfMain": true,
+    "singleVersion100Percent": true,
+    "creationWithinSuccessfulReleaseJob": true,
+    "liveVarsBindingsObservability": "NOT_REVERIFIED_IN_THIS_BASELINE_PREPARATION",
+    "textFirstSchemaAndLedger": "NOT_REVERIFIED_NO_D1_SQL",
+    "scholarshipSchemaAndLedger": "NOT_REVERIFIED_NO_D1_SQL"
+  },
+  "historicalPostflight": "PUBLIC_LIVE_STATE_GATE=PASS at 2026-10-18T13:01:13.3726498Z; historical receipt, not a claim of fresh schema/binding verification",
+  "artifacts": "docs/evidence/public-release-baseline-77374643/",
+  "mainAtPreparation": "4e6c13cdc24a22a1c30dfc484abd953549b682a4",
+  "scope": "Reviewed pin/comment and regression assertion only; previous pin explicitly rejected. All production approval, drift, schema, bindings, limiter and provenance guard logic is unchanged. Fresh exact-final-main independent CI and separate Owner release confirmations remain mandatory. This baseline PR does not certify release readiness."
+}

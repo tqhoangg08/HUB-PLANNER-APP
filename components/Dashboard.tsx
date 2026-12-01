@@ -1,0 +1,2783 @@
+import { Overlay } from './Overlay';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom'; 
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { SubjectRankingModal } from './SubjectRankingModal';
+import { UserData, GradeStatus, Subject, Semester } from '../types';
+import {
+    calculateCumulativeStats,
+    calculateSubjectAverage,
+    getSubjectStatus,
+    calculateYearlyStats,
+    calculateSemesterStats,
+    analyzeTrend,
+    calculateRequiredGPA,
+    getGradeDetails,
+    getCombinedYearClassification
+} from '../utils/calculations';
+import { Target, AlertTriangle, User, BookOpen, BarChart3, Calendar, CheckCircle2, Pencil, Trophy, Zap, ChevronRight, X, GraduationCap, TrendingUp, Plus, Star, Search, Crown, Loader2, AlertCircle, BarChart2, ChevronLeft, Award, ArrowUpDown, ArrowUp, ArrowDown, ListFilter, Trash2, Download, FileUp, Info, Shield, ChevronDown, ShieldAlert, RefreshCw, Users, Filter, Sparkles } from 'lucide-react';
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, LineChart, Line, XAxis, YAxis, CartesianGrid } from 'recharts';
+import { playClick } from '../utils/audio';
+import SchoolAnnouncements from './SchoolAnnouncements';
+import { formatRankingPosition, mapIdToDisplay, normalizeSemesterId } from '../utils/rankingData';
+import { useForecastRank } from '../hooks/useForecastRank';
+import { FEATURE_FORECAST_TOOLS } from '../utils/featureFlags';
+import { useUserRole } from '../hooks/useUserRole';
+import { fetchProfilePrivate, updateProfilePrivate } from '../utils/profilePrivate';
+import { searchStaffProfiles } from '../utils/staffProfilesApi';
+import PushNotificationPrompt from '../components/PushNotificationPrompt'; // Đường dẫn tùy sếp lưu ở đâu
+import { notifyModerators } from '../utils/moderatorNotifications';
+import { showAlert, showConfirm } from '../utils/appNotifications';
+import { TurnstileBox } from './TurnstileBox';
+import { protectedSubmit } from '../utils/protectedSubmit';
+import { TargetGpaTipInput } from './TargetGpaTipInput';
+import { TranscriptToolbar } from './TranscriptToolbar';
+import './semester-header.css';
+import { DashboardCreditProgress } from './DashboardCreditProgress';
+import { DashboardLoginLink } from './DashboardLoginLink';
+import './dashboard-overview.css';
+import { buildManualSupportTicketDraft, openSupportTicketDraft } from '../utils/supportTicketDraft';
+import { resolveTotalCreditsRequired } from '../utils/programs';
+import { AdminStudentManagement } from './AdminStudentManagement';
+
+const AdminStudentExcelExportModal = React.lazy(() =>
+    import('./AdminStudentExcelExportModal').then(module => ({
+        default: module.AdminStudentExcelExportModal,
+    }))
+);
+const SemesterLookbackDialog = React.lazy(() =>
+    import('../features/semester-lookback/SemesterLookbackDialog').then(module => ({
+        default: module.SemesterLookbackDialog,
+    }))
+);
+
+// ============================================================================
+// HELPERS CHO GIAO DIỆN ADMIN
+// ============================================================================
+const getAvatarProps = (name: string) => {
+    if (!name || name === 'Chưa cập nhật') return { initial: 'U', colorClass: 'bg-gray-100 text-gray-600' };
+    const words = name.trim().split(' ');
+    const lastWord = words[words.length - 1];
+    const initial = lastWord.charAt(0).toUpperCase();
+
+    const colors = [
+        'bg-teal-100 text-teal-700',
+        'bg-purple-100 text-purple-700',
+        'bg-blue-100 text-blue-700',
+        'bg-orange-100 text-orange-700',
+        'bg-rose-100 text-rose-700',
+        'bg-emerald-100 text-emerald-700'
+    ];
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+        hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    const index = Math.abs(hash) % colors.length;
+    return { initial, colorClass: colors[index] };
+};
+
+const getGpaBadge = (gpa: number) => {
+    if (gpa >= 3.6) return { label: 'Xuất sắc', className: 'bg-orange-50 text-orange-600 border-orange-200' };
+    if (gpa >= 3.2) return { label: 'Giỏi', className: 'bg-blue-50 text-blue-600 border-blue-200' };
+    if (gpa >= 2.5) return { label: 'Khá', className: 'bg-yellow-50 text-yellow-600 border-yellow-200' };
+    if (gpa >= 2.0) return { label: 'TB', className: 'bg-gray-50 text-gray-600 border-gray-200' };
+    return { label: 'Yếu', className: 'bg-red-50 text-red-600 border-red-200' };
+};
+
+const formatGpaWithoutRounding = (value: number) => {
+    return (Math.floor((value + Number.EPSILON) * 100) / 100).toFixed(2);
+};
+
+const formatTrainingScore = (value: number | null) => {
+    if (value === null || !Number.isFinite(value)) return '-';
+    return Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1);
+};
+
+const getScholarshipRankAssessment = (rank?: number | null) => {
+    const value = Number(rank);
+    if (!Number.isFinite(value) || value <= 0) {
+        return {
+            className: 'border-slate-200 bg-slate-50',
+            text: 'Chưa đủ dữ liệu xếp hạng để đánh giá khả năng đạt học bổng.'
+        };
+    }
+    if (value <= 500) {
+        return {
+            className: 'border-emerald-200 bg-[#ECFDF5]',
+            text: 'Tỷ lệ đạt học bổng rất cao. Tiếp tục duy trì GPA và điểm rèn luyện để tăng cơ hội nhận học bổng.'
+        };
+    }
+    if (value <= 700) {
+        return {
+            className: 'border-emerald-200 bg-emerald-50',
+            text: 'Tỷ lệ đạt học bổng cao. Nên duy trì điểm hiện tại và hạn chế giảm điểm rèn luyện.'
+        };
+    }
+    if (value <= 1000) {
+        return {
+            className: 'border-amber-200 bg-amber-50',
+            text: 'Tỷ lệ đạt học bổng ở mức bình thường. Nên cải thiện thêm GPA hoặc điểm rèn luyện để an toàn hơn.'
+        };
+    }
+    return {
+        className: 'border-red-200 bg-red-50',
+        text: 'Tỷ lệ đạt học bổng thấp. Cần cải thiện GPA và điểm rèn luyện để tăng khả năng cạnh tranh.'
+    };
+};
+
+// ============================================================================
+// MODAL: BÁO LỖI HỆ THỐNG
+// ============================================================================
+const ReportErrorModal = ({ isOpen, onClose }: { isOpen: boolean, onClose: () => void }) => {
+    const [location, setLocation] = useState('');
+    const [description, setDescription] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [turnstileToken, setTurnstileToken] = useState('');
+    const [statusMsg, setStatusMsg] = useState<{text: string, type: 'success'|'error'} | null>(null);
+
+    if (!isOpen) return null;
+
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!location.trim() || !description.trim()) {
+            setStatusMsg({text: 'Vui lòng điền đầy đủ thông tin.', type: 'error'});
+            return;
+        }
+        playClick();
+        openSupportTicketDraft(buildManualSupportTicketDraft({
+            category: 'other',
+            subject: `Báo lỗi/Góp ý: ${location.trim()}`,
+            intro: 'Mình muốn báo lỗi hoặc góp ý trong quá trình sử dụng HUB Planner.',
+            fields: [
+                ['Khu vực/tính năng', location],
+                ['Mô tả chi tiết', description],
+            ],
+        }));
+        return;
+        setSubmitting(true);
+        playClick();
+        try {
+            const session: { user?: { id?: string } } | null = null;
+            
+            const data = await protectedSubmit<{ id?: number }>({
+                action: 'bug-report',
+                turnstileToken,
+                payload: {
+                    user_id: session?.user?.id || null,
+                    error_location: location,
+                    description,
+                },
+            });
+            void notifyModerators('bug_report', data?.id);
+            setStatusMsg({text: 'Đã gửi báo cáo thành công. Cảm ơn bạn!', type: 'success'});
+            setTimeout(() => {
+                onClose();
+                setLocation('');
+                setDescription('');
+                setStatusMsg(null);
+            }, 2000);
+        } catch (err: any) {
+            setStatusMsg({text: err.message || 'Có lỗi xảy ra, vui lòng thử lại.', type: 'error'});
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    return createPortal(
+        <Overlay className="fixed inset-0 z-[100000] bg-black/60 flex items-center justify-center p-4 animate-fadeIn" onClick={onClose}>
+            <div className="bg-white rounded-xl w-full max-w-md p-0 overflow-hidden animate-scaleIn border border-gray-300 shadow-2xl relative flex flex-col" onClick={e => e.stopPropagation()}>
+                <div className="bg-red-600 p-4 flex justify-between items-center text-white shrink-0">
+                    <h3 className="ui-card-title font-bold text-lg flex items-center gap-2">
+                        <AlertTriangle size={20}/> Báo cáo lỗi / Góp ý
+                    </h3>
+                    <button onClick={onClose} className="ui-action hover:bg-white/20 p-2 rounded-full transition-colors"><X size={20}/></button>
+                </div>
+                <div className="p-6">
+                    {statusMsg && (
+                        <div className={`p-3 mb-4 rounded-lg text-sm font-medium ${statusMsg.type === 'success' ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+                            {statusMsg.text}
+                        </div>
+                    )}
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div>
+                            <label className="ui-secondary block text-sm font-bold text-gray-800 mb-1">Lỗi ở đâu? (Tính năng/Khu vực) <span className="ui-danger-text text-red-500">*</span></label>
+                            <input 
+                                type="text" required
+                                className="ui-input w-full border border-gray-300 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-red-500 transition-all text-sm"
+                                placeholder="VD: Tính điểm hệ 4, Nhập PDF, Bảng xếp hạng..."
+                                value={location} onChange={e => setLocation(e.target.value)}
+                            />
+                        </div>
+                        <div>
+                            <label className="ui-secondary block text-sm font-bold text-gray-800 mb-1">Mô tả chi tiết <span className="ui-danger-text text-red-500">*</span></label>
+                            <textarea 
+                                rows={4} required
+                                className="ui-input w-full border border-gray-300 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-red-500 resize-none text-sm transition-all"
+                                placeholder="Mô tả chi tiết vấn đề bạn đang gặp phải hoặc góp ý của bạn..."
+                                value={description} onChange={e => setDescription(e.target.value)}
+                            ></textarea>
+                        </div>
+                        <div className="space-y-3 pt-2">
+                            <div className="flex gap-3">
+                                <button type="button" onClick={onClose} className="ui-action flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-all border border-gray-300">Hủy</button>
+                                <button type="submit" className="ui-action flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl flex items-center justify-center gap-2 transition-all active:scale-95 border border-red-700">
+                                    Tạo ticket hỗ trợ
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </Overlay>, document.body
+    );
+};
+
+// ============================================================================
+// 1. MODAL: MÔN CHƯA ĐẠT
+// ============================================================================
+const FailedSubjectsModal = ({ subjects, onClose }: { subjects: Subject[], onClose: () => void }) => {
+    return createPortal(
+        <Overlay className="fixed inset-0 z-[99999] bg-black/50 flex items-center justify-center p-4 animate-fadeIn" onClick={onClose}>
+            <div className="bg-white rounded-xl w-full max-w-md flex flex-col animate-scaleIn overflow-hidden border border-gray-300 shadow-2xl" onClick={e => e.stopPropagation()}>
+                <div className="p-4 border-b border-gray-300 flex justify-between items-center bg-gray-50">
+                    <h3 className="ui-card-title font-bold text-gray-900 flex items-center gap-2 text-base">
+                        <AlertTriangle size={18} className="text-[#990000]" /> Danh sách môn chưa đạt ({subjects.length})
+                    </h3>
+                    <button onClick={onClose} className="ui-action p-1.5 hover:bg-gray-200 rounded-lg text-gray-500 transition-colors"><X size={18} /></button>
+                </div>
+                <div className="p-4 overflow-y-auto max-h-[60vh] custom-scrollbar">
+                    <div className="space-y-3">
+                        {subjects.map((sub, idx) => {
+                             const avg = calculateSubjectAverage(sub);
+                             return (
+                                <div key={idx} className="bg-white border border-gray-300 rounded-lg p-3 flex justify-between items-center hover:border-[#990000]/30 transition-colors">
+                                    <div>
+                                        <p className="ui-secondary font-bold text-gray-800 text-sm">{sub.name}</p>
+                                        <div className="ui-meta flex gap-3 mt-1 text-xs text-gray-500">
+                                            <span className="bg-gray-100 px-2 py-0.5 rounded font-medium border border-gray-200">{sub.credits} tín chỉ</span>
+                                        </div>
+                                    </div>
+                                    <div className="text-right">
+                                        <span className="block text-xl font-bold text-[#990000]">{avg?.toFixed(1) || '0.0'}</span>
+                                        <span className="ui-meta text-[10px] text-[#990000] font-bold bg-red-50 px-1.5 py-0.5 rounded border border-red-200">RỚT MÔN</span>
+                                    </div>
+                                </div>
+                             )
+                        })}
+                    </div>
+                </div>
+                <div className="p-3 border-t border-gray-300 bg-white">
+                    <button onClick={onClose} className="ui-action w-full py-2 bg-gray-100 text-gray-700 rounded-lg font-bold text-sm border border-gray-300 hover:bg-gray-200 transition-colors">Đóng</button>
+                </div>
+            </div>
+        </Overlay>, document.body
+    );
+};
+
+// ============================================================================
+// 2. MODAL: TỔNG KẾT NĂM
+// ============================================================================
+const YearlyStatsModal = ({ stats, onClose }: { stats: any[], onClose: () => void }) => {
+    return createPortal(
+        <Overlay className="fixed inset-0 z-[99999] bg-black/50 flex items-center justify-center p-4 animate-fadeIn" onClick={onClose}>
+            <div className="bg-white rounded-xl w-full max-w-md flex flex-col animate-scaleIn overflow-hidden border border-gray-300 shadow-2xl" onClick={e => e.stopPropagation()}>
+                <div className="p-4 border-b border-gray-300 flex justify-between items-center bg-gray-50">
+                    <h3 className="ui-card-title font-bold text-gray-900 flex items-center gap-2 text-base">
+                        <Calendar size={18} className="text-[#003375]" /> Tổng kết từng năm học
+                    </h3>
+                    <button onClick={onClose} className="ui-action p-1.5 hover:bg-gray-200 rounded-lg text-gray-500 transition-colors"><X size={18} /></button>
+                </div>
+                <div className="p-4 overflow-y-auto max-h-[60vh] custom-scrollbar">
+                    <div className="space-y-3">
+                        {stats.map((year) => {
+                            const yearClass = year.combinedClassification || 'Chưa đủ dữ liệu';
+                            return (
+                                <div key={year.yearId} className="bg-white border border-gray-300 rounded-lg p-3 hover:border-[#003375]/30 transition-colors">
+                                    <div className="flex justify-between gap-3 items-center mb-2 pb-2 border-b border-gray-300">
+                                        <span className="font-bold text-gray-800 text-sm">{year.label}</span>
+                                        <div className="ui-meta flex items-center gap-2 text-xs font-bold">
+                                            <span className={year.hasData ? 'text-[#003375]' : 'text-gray-400'}>
+                                                GPA(4): {year.hasData ? formatGpaWithoutRounding(year.rawGPA4) : '-'}
+                                            </span>
+                                            <span className={year.hasData ? 'text-[#990000]' : 'text-gray-400'}>
+                                                GPA(10): {year.hasData ? formatGpaWithoutRounding(year.rawGPA10) : '-'}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div className="ui-meta flex flex-wrap justify-between items-center gap-2 text-xs text-gray-600">
+                                        <div className="flex flex-wrap gap-2">
+                                            <span className="bg-gray-100 px-2 py-1 rounded font-medium border border-gray-200">TC: {year.totalCredits}</span>
+                                            <span className="bg-emerald-50 text-emerald-700 px-2 py-1 rounded border border-emerald-200 font-medium">Đạt: {year.passedCredits}</span>
+                                            <span className="bg-amber-50 text-amber-700 px-2 py-1 rounded border border-amber-200 font-medium">
+                                                ĐRL năm: {formatTrainingScore(year.averageTrainingScore)}
+                                                {year.trainingClassification ? ` · ${year.trainingClassification}` : ''}
+                                            </span>
+                                        </div>
+                                        <span className={`font-bold px-2 py-1 rounded border ${
+                                            year.combinedClassification
+                                                ? 'text-[#003375] bg-blue-50 border-blue-200'
+                                                : 'text-gray-500 bg-gray-50 border-gray-200'
+                                        }`}>
+                                            Xếp loại: {yearClass}
+                                        </span>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+                <div className="p-3 border-t border-gray-300 bg-white">
+                    <button onClick={onClose} className="ui-action w-full py-2 bg-gray-100 text-gray-700 border border-gray-300 rounded-lg font-bold text-sm hover:bg-gray-200 transition-colors">Đóng</button>
+                </div>
+            </div>
+        </Overlay>, document.body
+    );
+};
+
+const extractAcademicYearFromSemester = (semesterName: string) => {
+    const match = semesterName.match(/(\d{4}-\d{4})/);
+    return match ? match[1] : null;
+};
+
+interface PdfExportYearOption {
+    yearId: string;
+    label: string;
+    semesterCount: number;
+    totalCredits: number;
+    hasData: boolean;
+}
+
+const PdfExportModal = ({
+    isOpen,
+    onClose,
+    yearOptions,
+    onExportFull,
+    onExportFullExcel,
+    onExportYear,
+    onExportYearExcel,
+    isExporting
+}: {
+    isOpen: boolean;
+    onClose: () => void;
+    yearOptions: PdfExportYearOption[];
+    onExportFull: () => void;
+    onExportFullExcel: () => void;
+    onExportYear: (yearId: string) => void;
+    onExportYearExcel: (yearId: string) => void;
+    isExporting: boolean;
+}) => {
+    if (!isOpen) return null;
+
+    return createPortal(
+        <Overlay
+            className="fixed inset-0 z-[99999] bg-black/50 flex items-center justify-center p-4 animate-fadeIn"
+            onClick={() => {
+                if (!isExporting) onClose();
+            }}
+        >
+            <div
+                className="bg-white rounded-xl w-full max-w-lg flex flex-col animate-scaleIn overflow-hidden border border-gray-300 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <div className="p-4 border-b border-gray-300 flex justify-between items-center bg-gray-50">
+                    <h3 className="ui-card-title font-bold text-gray-900 flex items-center gap-2 text-base">
+                        <Download size={18} className="text-[#003375]" /> Chọn phạm vi xuất bảng điểm
+                    </h3>
+                    <button
+                        onClick={onClose}
+                        disabled={isExporting}
+                        className="ui-action p-1.5 hover:bg-gray-200 rounded-lg text-gray-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        <X size={18} />
+                    </button>
+                </div>
+
+                <div className="p-4 overflow-y-auto max-h-[70vh] custom-scrollbar space-y-4">
+                    <div className="rounded-xl border border-blue-200 bg-gradient-to-br from-blue-50 to-white p-4">
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <p className="ui-secondary text-sm font-bold text-[#003375]">Xuất bảng điểm toàn khóa</p>
+                                <p className="ui-body text-xs text-gray-600 mt-1">
+                                    Gộp toàn bộ học kỳ hợp lệ vào một file.
+                                </p>
+                            </div>
+                            <GraduationCap className="w-5 h-5 text-[#003375] shrink-0" />
+                        </div>
+                        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <button
+                                onClick={onExportFull}
+                                disabled={isExporting}
+                                className="ui-action w-full py-2.5 bg-[#003375] hover:bg-[#002759] text-white font-bold rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
+                            >
+                                {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                                {isExporting ? 'Đang chuẩn bị...' : 'Xuất PDF'}
+                            </button>
+                            <button
+                                onClick={onExportFullExcel}
+                                disabled={isExporting}
+                                className="ui-action w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
+                            >
+                                {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                                {isExporting ? 'Đang chuẩn bị...' : 'Xuất Excel'}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="space-y-3">
+                        <div className="flex items-center gap-2 text-sm font-bold text-gray-900">
+                            <Calendar className="w-4 h-4 text-[#003375]" />
+                            <span>Xuất bảng điểm theo năm học</span>
+                        </div>
+
+                        {yearOptions.length > 0 ? (
+                            yearOptions.map((year) => (
+                                <div
+                                    key={year.yearId}
+                                    className="w-full rounded-xl border border-gray-300 p-4 transition-colors hover:border-[#003375]/40 hover:bg-blue-50/50"
+                                >
+                                    <div className="flex items-start justify-between gap-3">
+                                        <div>
+                                            <p className="ui-secondary font-bold text-gray-900 text-sm">{year.label}</p>
+                                            <p className="ui-body text-xs text-gray-500 mt-1">
+                                                {year.semesterCount} học kỳ hợp lệ
+                                            </p>
+                                        </div>
+                                        <span className="ui-meta text-[#003375] font-bold text-xs bg-blue-50 border border-blue-200 px-2 py-1 rounded-md">
+                                            {year.hasData ? 'Có dữ liệu' : 'Chưa đủ dữ liệu'}
+                                        </span>
+                                    </div>
+
+                                    <div className="ui-meta mt-3 flex flex-wrap gap-2 text-xs text-gray-600">
+                                        <span className="bg-gray-100 px-2 py-1 rounded-md border border-gray-200 font-medium">
+                                            TC: {year.totalCredits}
+                                        </span>
+                                        <span className="bg-white px-2 py-1 rounded-md border border-gray-200 font-medium">
+                                            File riêng theo năm
+                                        </span>
+                                    </div>
+                                    <div className="mt-3 grid grid-cols-2 gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => onExportYear(year.yearId)}
+                                            disabled={isExporting}
+                                            className="ui-action rounded-lg bg-[#003375] px-3 py-2 text-center text-xs font-bold text-white hover:bg-[#002759] disabled:opacity-70 disabled:cursor-not-allowed"
+                                        >
+                                            Xuất PDF
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => onExportYearExcel(year.yearId)}
+                                            disabled={isExporting}
+                                            className="ui-action rounded-lg bg-emerald-600 px-3 py-2 text-center text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-70 disabled:cursor-not-allowed"
+                                        >
+                                            Xuất Excel
+                                        </button>
+                                    </div>
+                                </div>
+                            ))
+                        ) : (
+                            <div className="rounded-xl border border-dashed border-gray-300 bg-gray-50 p-4 text-sm text-gray-500">
+                                Chưa có năm học hợp lệ để in riêng.
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                <div className="p-3 border-t border-gray-300 bg-white">
+                    <button
+                        onClick={onClose}
+                        disabled={isExporting}
+                        className="ui-action w-full py-2 bg-gray-100 text-gray-700 border border-gray-300 rounded-lg font-bold text-sm hover:bg-gray-200 transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
+                    >
+                        Đóng
+                    </button>
+                </div>
+            </div>
+        </Overlay>,
+        document.body
+    );
+};
+
+// ============================================================================
+// 3. COMPONENT: NHẬP ĐIỂM
+// ============================================================================
+const ScoreInput = ({ value, onChange, disabled = false }: { value: number | null, onChange: (val: number | null) => void, disabled?: boolean }) => {
+  const [localValue, setLocalValue] = useState<string>(value?.toString() ?? '');
+
+  useEffect(() => {
+    const parsedLocal = localValue === '' ? null : parseFloat(localValue);
+    if (value !== parsedLocal) {
+       setLocalValue(value?.toString() ?? '');
+    }
+  }, [value]);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (disabled) return;
+    const newVal = e.target.value;
+    if (newVal === '') {
+      setLocalValue('');
+      onChange(null);
+      return;
+    }
+    if (!/^\d*\.?\d*$/.test(newVal)) return;
+    const parsed = parseFloat(newVal);
+    if (isNaN(parsed)) return;
+    if (parsed < 0 || parsed > 10) return;
+    setLocalValue(newVal);
+    onChange(parsed);
+  };
+
+  return (
+    <input 
+      type="number" min="0" max="10" step="0.1"
+      className={`ui-input w-full bg-white border border-gray-300 text-gray-900 text-sm rounded focus:ring-2 focus:ring-[#003375] focus:border-transparent p-1 text-center font-medium transition-all hover:border-gray-400 ${disabled ? 'cursor-default bg-gray-50' : ''}`}
+      placeholder="-"
+      value={localValue}
+      readOnly={disabled}
+      aria-readonly={disabled}
+      onChange={handleChange}
+      onKeyDown={(e) => { if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault(); }}
+    />
+  );
+};
+
+// ============================================================================
+// 4. COMPONENT: BẢNG ĐIỂM HỌC KỲ (SEMESTER TABLE)
+// ============================================================================
+const DEFAULT_TRANSCRIPT_SEMESTER_NAME = 'Học kỳ 1 Năm học 2025-2026';
+const isValidTranscriptSemesterName = (name?: string) => /^Học kỳ (1|2) Năm học \d{4}-\d{4}$/.test((name || '').trim());
+const parseTranscriptSemesterName = (name?: string) => {
+    const match = (name || '').trim().match(/^Học kỳ (1|2) Năm học (\d{4})-\d{4}$/);
+    if (!match) return null;
+    return { term: Number(match[1]), year: Number(match[2]) };
+};
+const getFollowingTranscriptSemesterName = ({ term, year }: { term: number; year: number }) => {
+    const nextTerm = term === 1 ? 2 : 1;
+    const nextYear = term === 1 ? year : year + 1;
+    return `Học kỳ ${nextTerm} Năm học ${nextYear}-${nextYear + 1}`;
+};
+const getNextTranscriptSemesterName = (semesters: Semester[]) => {
+    const selectedSemesters = semesters
+        .map(semester => parseTranscriptSemesterName(semester.name))
+        .filter((semester): semester is { term: number; year: number } => Boolean(semester));
+
+    if (selectedSemesters.length === 0) {
+        return DEFAULT_TRANSCRIPT_SEMESTER_NAME;
+    }
+
+    const latestSemester = selectedSemesters.reduce((latest, current) => {
+        const latestWeight = latest.year * 2 + latest.term;
+        const currentWeight = current.year * 2 + current.term;
+        return currentWeight > latestWeight ? current : latest;
+    });
+
+    return getFollowingTranscriptSemesterName(latestSemester);
+};
+
+interface SemesterTableProps {
+  semester: Semester;
+  index: number;
+  onUpdateSemester: (updatedSemester: Semester) => void;
+  onRemoveSemester: () => void;
+  allSemesterOptions: string[];
+  usedSemesterNames: string[];
+  onCascadeUpdate: (newName: string) => void; 
+  isReadOnly?: boolean;
+  onReadOnlyEditAttempt?: () => void;
+  rankContext?: {
+    classCode?: string | null;
+    major?: string | null;
+    currentSemesterId?: string | null;
+  };
+}
+
+const SemesterTable: React.FC<SemesterTableProps> = ({ semester, index, onUpdateSemester, onRemoveSemester, allSemesterOptions, usedSemesterNames, onCascadeUpdate, isReadOnly, onReadOnlyEditAttempt, rankContext }) => {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc' | null>(null);
+  const [showScoreColumns, setShowScoreColumns] = useState(false);
+  const [visibleScoreColumns, setVisibleScoreColumns] = useState<Record<string, boolean>>({
+      scoreCC: true,
+      scoreProcess: true,
+      scoreMid: true,
+      scoreFinal: true
+  });
+    
+  const { 
+      fetchRank, result: rankingResult, loading: rankingLoading, error: rankingError, resetResult,
+      fetchAvailableSemesters, availableSemesters, loadingSemesters, prepareSemesterRanks,
+      resetSemesterRanks, semesterRanks, loadingSemesterRanks, semesterModes
+  } = useForecastRank();
+
+  const [showRankMenu, setShowRankMenu] = useState(false);
+  const [isSemesterChooserOpen, setIsSemesterChooserOpen] = useState(false);
+    
+  const isValidFormat = /^Học kỳ (1|2) Năm học \d{4}-\d{4}$/.test(semester.name);
+  const scoreColumnConfig = [
+      { key: 'scoreCC', label: '10%' },
+      { key: 'scoreProcess', label: '20%' },
+      { key: 'scoreMid', label: '20%' },
+      { key: 'scoreFinal', label: '50%' }
+  ];
+  const visibleScoreColumnConfig = scoreColumnConfig.filter((column) => visibleScoreColumns[column.key]);
+
+  const handleSubjectChange = (subjectId: string, field: keyof Subject, value: any) => {
+    const updatedSubjects = semester.subjects.map(sub => {
+      if (sub.id === subjectId) return { ...sub, [field]: value };
+      return sub;
+    });
+    onUpdateSemester({ ...semester, subjects: updatedSubjects });
+  };
+
+  const handleNameChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    playClick();
+    onCascadeUpdate(e.target.value);
+  };
+
+  const handleTrainingScoreChange = (val: string) => {
+      if (!/^\d*$/.test(val)) return;
+      const num = parseInt(val);
+      if (val === '') onUpdateSemester({ ...semester, trainingScore: null });
+      else if (!isNaN(num) && num >= 0 && num <= 100) onUpdateSemester({ ...semester, trainingScore: num });
+  };
+
+  const addSubject = () => {
+    playClick();
+    const newSubject: Subject = { id: Date.now().toString(), name: 'Môn học mới', credits: 3, scoreCC: null, scoreProcess: null, scoreMid: null, scoreFinal: null, isNonGPA: false };
+    onUpdateSemester({ ...semester, subjects: [...semester.subjects, newSubject] });
+    setSearchTerm(''); 
+  };
+
+  const removeSubject = (id: string) => {
+    playClick();
+    onUpdateSemester({ ...semester, subjects: semester.subjects.filter(s => s.id !== id) });
+  };
+
+  const handleSortToggle = () => {
+      playClick();
+      setSortOrder(prev => {
+          if (prev === null) return 'desc'; 
+          if (prev === 'desc') return 'asc'; 
+          return null; 
+      });
+  };
+
+  let semTotalCredits = 0; 
+  let semWeightedScore4 = 0;
+  let semWeightedScore10 = 0;
+  let hasData = false;
+  let totalRegisteredCredits = 0; 
+
+  if (isValidFormat) {
+      semester.subjects.forEach(s => {
+          if(!s.isNonGPA && s.credits) {
+            totalRegisteredCredits += s.credits;
+            const avg10 = calculateSubjectAverage(s);
+            if(avg10 !== null) {
+                const { scale4 } = getGradeDetails(avg10);
+                semTotalCredits += s.credits;
+                semWeightedScore4 += scale4 * s.credits;
+                semWeightedScore10 += avg10 * s.credits;
+                hasData = true;
+            }
+          }
+      });
+  }
+
+  let semGPA4 = 0;
+  let semGPA10 = 0;
+  let rawSemGPA4 = 0;
+  if (semTotalCredits > 0) {
+      rawSemGPA4 = semWeightedScore4 / semTotalCredits;
+      const step1_4 = Math.round((rawSemGPA4 + Number.EPSILON) * 100) / 100;
+      semGPA4 = Math.round((step1_4 + Number.EPSILON) * 10) / 10;
+
+      const raw10 = semWeightedScore10 / semTotalCredits;
+      const step1_10 = Math.round((raw10 + Number.EPSILON) * 100) / 100;
+      semGPA10 = Math.round((step1_10 + Number.EPSILON) * 10) / 10;
+  }
+    
+  const classification = hasData
+    ? semester.trainingScore === null || semester.trainingScore === undefined
+      ? 'Chưa đủ ĐRL'
+      : getCombinedYearClassification(rawSemGPA4, semester.trainingScore)
+    : '---';
+  const scholarshipStatus = (() => {
+    const drl = semester.trainingScore ?? 0;
+    const credits = totalRegisteredCredits;
+    const gpa = semGPA4;
+
+    const meetsRequirements = credits >= 15 && gpa >= 3.2 && drl >= 80;
+    if (!meetsRequirements) return { label: 'Không đạt', className: 'bg-gray-100 text-gray-500 border-gray-200' };
+    if (gpa >= 3.6 && drl >= 90) return { label: '🏆 HB Xuất sắc', className: 'bg-yellow-50 text-yellow-700 border-yellow-200' };
+    return { label: '💰 HB Giỏi', className: 'bg-green-50 text-green-700 border-green-200' };
+  })();
+  const scholarshipRankAssessment = getScholarshipRankAssessment(rankingResult?.rank);
+  const rankingStatus = rankingResult?.benchmarkSource === 'imported'
+    ? rankingResult.found ? 'Xếp hạng tham khảo từ dữ liệu HUB Planner'
+      : 'Chưa đủ dữ liệu GPA, điểm rèn luyện hoặc tín chỉ để xếp hạng.'
+    : rankingResult?.rankingMode === 'exact'
+    ? rankingResult.found ? 'Chính thức'
+      : `Không tìm thấy MSSV trong dữ liệu xếp hạng ${mapIdToDisplay(rankingResult.semesterId)}.`
+    : null;
+
+  const handleOpenRankMenu = () => {
+      playClick(); setShowRankMenu(true);
+      setIsSemesterChooserOpen(false);
+      prepareSemesterRanks(semGPA4, totalRegisteredCredits, semester.trainingScore);
+      fetchAvailableSemesters(); 
+  };
+
+  const handleSelectReferenceSemester = (refId: string) => {
+      playClick();
+      setIsSemesterChooserOpen(false);
+      fetchRank(refId, semGPA4, totalRegisteredCredits, semester.trainingScore, rankContext);
+  };
+
+  const handleReadOnlyEditableClick = (event: React.MouseEvent<HTMLElement>) => {
+      if (!isReadOnly || !onReadOnlyEditAttempt) return;
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('[data-transcript-editable="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onReadOnlyEditAttempt();
+  };
+
+  let headerColor = "bg-gray-50 border-gray-300";
+  if (hasData) {
+      if (semGPA4 >= 3.6) headerColor = "bg-green-50 border-green-300"; 
+      else if (semGPA4 >= 3.2) headerColor = "bg-blue-50 border-blue-300"; 
+      else if (semGPA4 >= 2.5) headerColor = "bg-indigo-50 border-indigo-300"; 
+      else if (semGPA4 >= 2.0) headerColor = "bg-yellow-50 border-yellow-300"; 
+      else if (semGPA4 >= 1.0) headerColor = "bg-orange-50 border-orange-300"; 
+      else headerColor = "bg-red-50 border-red-300"; 
+  }
+
+  const processedSubjects = useMemo(() => {
+      let result = semester.subjects.filter(subject => subject.name.toLowerCase().includes(searchTerm.toLowerCase()));
+      if (sortOrder) {
+          result.sort((a, b) => {
+              const avgA = calculateSubjectAverage(a) ?? -1;
+              const avgB = calculateSubjectAverage(b) ?? -1;
+              return sortOrder === 'desc' ? avgB - avgA : avgA - avgB;
+          });
+      }
+      return result;
+  }, [semester.subjects, searchTerm, sortOrder]);
+
+  return (
+    <div data-semester-card={semester.id} onMouseDownCapture={handleReadOnlyEditableClick} className={`mb-5 sm:mb-8 bg-white rounded-xl border overflow-visible ${hasData || isValidFormat ? 'border-gray-300' : 'border-red-400'}`}>
+      <div data-semester-header className={`semester-header ${isValidFormat ? headerColor : 'bg-red-50/30 border-red-300'} rounded-t-xl ${isValidFormat ? 'border-b' : 'border-b-0'}`}>
+        <div className="semester-heading">
+            <div className="semester-title-picker relative group flex-1 min-w-0" data-transcript-editable="true">
+                <div className="semester-title-caption">
+                    <span className={`semester-title-copy ${!isValidFormat ? 'semester-title-copy--invalid' : ''}`} aria-hidden="true">
+                        <span className="semester-title-desktop">{isValidFormat ? semester.name : '👉 Vui lòng chọn lại tên học kỳ (Sai định dạng)'}</span>
+                        <span className="semester-title-mobile">{isValidFormat ? semester.name.replace(' Năm học ', ' (') + ')' : '👉 Vui lòng chọn lại tên học kỳ (Sai định dạng)'}</span>
+                    </span>
+                </div>
+                <select
+                    aria-label="Chọn học kỳ"
+                    value={isValidFormat ? semester.name : ''}
+                    onChange={(event) => {
+                        if (isReadOnly) return;
+                        handleNameChange(event);
+                    }}
+                    aria-disabled={isReadOnly}
+                    tabIndex={isReadOnly ? -1 : 0}
+                    className={`ui-input transcript-semester-title semester-title-native font-semibold bg-transparent border-b border-dashed focus:outline-none transition-all w-full py-0.5 sm:py-1 appearance-none cursor-pointer pr-6 truncate ${
+                        !isValidFormat
+                        ? 'text-red-600 border-red-400 hover:border-red-600' 
+                        : 'text-[#003375] border-transparent hover:border-[#003375]/50 focus:border-[#003375]'
+                    }`}
+                >
+                    {!allSemesterOptions.includes(semester.name) && isValidFormat && (
+                        <option value={semester.name} disabled className="hidden">{semester.name}</option>
+                    )}
+                    
+                    {!isValidFormat && (
+                         <option value="" disabled className="ui-danger-text text-red-500 font-bold">👉 Vui lòng chọn lại tên học kỳ (Sai định dạng)</option>
+                    )}
+                    
+                    {allSemesterOptions.map(opt => {
+                        const isUsed = usedSemesterNames.includes(opt) && opt !== semester.name;
+                        return (
+                            <option key={opt} value={opt} disabled={isUsed} className={isUsed ? 'text-gray-400 bg-gray-100' : 'text-gray-900'}>
+                                {opt} {isUsed ? '(Đã thêm)' : ''}
+                            </option>
+                        )
+                    })}
+                </select>
+                <ChevronDown className={`absolute left-1 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none w-4 h-4 ${!isValidFormat ? 'text-red-500' : 'text-[#003375]'}`} />
+            </div>
+        </div>
+
+        <div className={`semester-status ui-meta ${isValidFormat ? scholarshipStatus.className : 'bg-gray-100 text-gray-400'}`}>
+            {hasData && isValidFormat && <><span>{classification}</span><span aria-hidden="true">·</span></>}
+            <span>{isValidFormat ? scholarshipStatus.label : '---'}</span>
+        </div>
+        <button type="button" aria-label="Xóa học kỳ" data-semester-delete onClick={onRemoveSemester} disabled={isReadOnly} className="ui-muted ui-danger-text ui-action semester-remove text-gray-400 hover:text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 transition-all p-1.5 sm:p-2 rounded-lg active:scale-90 disabled:opacity-40 disabled:pointer-events-none" title="Xóa học kỳ">
+            <Trash2 className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+        </button>
+
+        <div className="semester-summary ui-meta text-[11px] sm:text-sm relative z-10">
+              {FEATURE_FORECAST_TOOLS && hasData && isValidFormat && (
+                  <div className="relative">
+                      <button 
+                          onClick={handleOpenRankMenu}
+                          className={`ui-action flex items-center gap-1 px-2 py-1 sm:px-3 sm:py-1.5 rounded-lg border transition-all active:scale-95 ${showRankMenu ? 'bg-blue-50 border-blue-300' : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50'}`}
+                          title="Xếp hạng dự báo"
+                      >
+                          <Crown className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${rankingResult ? "fill-yellow-500 text-yellow-600" : "text-gray-400"}`}/> 
+                          <span className="font-bold text-[#003375]">Xếp hạng 👑</span>
+                      </button>
+
+                      {false && showRankMenu && (
+                          <div className="absolute top-full left-0 md:left-auto md:right-0 mt-2 w-72 sm:w-80 bg-white rounded-xl border border-gray-300 z-[60] overflow-hidden animate-fadeIn origin-top-left md:origin-top-right">
+                              <div className="bg-[#003375] px-4 py-3 text-white flex justify-between items-center shrink-0">
+                                  <h4 className="ui-card-title font-bold text-sm flex items-center gap-2"><BarChart2 size={16}/> Xếp Hạng Dự Báo</h4>
+                                  <button onClick={() => { setShowRankMenu(false); resetSemesterRanks(); }} className="ui-action hover:bg-white/20 p-1 rounded-full transition-colors"><X size={14}/></button>
+                              </div>
+                              <div className="p-0">
+                                  {rankingLoading ? (
+                                      <div className="flex flex-col items-center justify-center py-8 text-[#003375]">
+                                          <Loader2 size={32} className="animate-spin mb-2"/>
+                                          <span className="ui-meta text-xs font-medium">Đang tính toán...</span>
+                                      </div>
+                                  ) : rankingResult ? (
+                                      <div className="p-4 bg-[#F8FAFC] border-b border-[#E2E8F0]">
+                                          <button onClick={() => resetResult()} className="ui-action flex items-center gap-1 text-xs text-[#64748B] hover:text-[#0F172A] mb-3 transition-colors"><ChevronLeft size={14}/> Chọn kỳ khác</button>
+                                          <div className="space-y-3">
+                                              <div>
+                                                  <h4 className="ui-card-title text-base font-bold text-[#0F172A]">Xếp hạng học kỳ</h4>
+                                                  <p className="ui-secondary text-xs text-[#64748B] mt-0.5">{mapIdToDisplay(rankingResult.semesterId)}</p>
+                                                  {rankingStatus && <p className="ui-secondary mt-1 text-xs text-[#64748B]">{rankingStatus}</p>}
+                                              </div>
+
+                                              <div className="grid grid-cols-2 gap-2">
+                                                  <div className="rounded-lg border border-[#E2E8F0] bg-white p-3">
+                                                      <p className="ui-secondary text-[11px] font-semibold text-[#64748B]">GPA học kỳ</p>
+                                                      <p className="ui-numeric mt-1 text-xl font-bold text-[#0F172A]">{semGPA4.toFixed(2)} <span className="ui-meta text-xs font-medium text-[#64748B]">/ 4.0</span></p>
+                                                  </div>
+                                                  <div className="rounded-lg border border-[#E2E8F0] bg-white p-3">
+                                                      <p className="ui-secondary text-[11px] font-semibold text-[#64748B]">Điểm rèn luyện</p>
+                                                      <p className="ui-numeric mt-1 text-xl font-bold text-[#0F172A]">{semester.trainingScore ?? 0} <span className="ui-meta text-xs font-medium text-[#64748B]">/ 100</span></p>
+                                                  </div>
+                                              </div>
+
+                                              <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden">
+                                                  <div className="flex items-center justify-between px-3 py-2 border-b border-[#E2E8F0]">
+                                                      <span className="ui-meta text-xs font-semibold text-[#64748B]">Top toàn trường</span>
+                                                      <span className="text-sm font-bold text-[#0F172A]">{formatRankingPosition(rankingResult.rank, rankingResult.totalStudents)}</span>
+                                                  </div>
+                                                  {rankingResult.rankInClass && (
+                                                      <div className="flex items-center justify-between px-3 py-2 border-b border-[#E2E8F0]">
+                                                          <span className="ui-meta text-xs font-semibold text-[#64748B]">Top trong lớp</span>
+                                                          <span className="text-sm font-bold text-[#0F172A]">#{rankingResult.rankInClass} / {rankingResult.totalInClass}</span>
+                                                      </div>
+                                                  )}
+                                                  {rankingResult.rankInMajor && (
+                                                      <div className="flex items-center justify-between px-3 py-2 border-b border-[#E2E8F0]">
+                                                          <span className="ui-meta text-xs font-semibold text-[#64748B]">Top trong ngành</span>
+                                                          <span className="text-sm font-bold text-[#0F172A]">#{rankingResult.rankInMajor} / {rankingResult.totalInMajor}</span>
+                                                      </div>
+                                                  )}
+                                                  <div className="flex items-start justify-between gap-3 px-3 py-2">
+                                                      <span className="ui-meta text-xs font-semibold text-[#64748B]">Ngành</span>
+                                                      <span className="text-sm font-semibold text-[#0F172A] text-right">{rankingResult.major || 'Chưa có dữ liệu'}</span>
+                                                  </div>
+                                              </div>
+
+                                              <div className="rounded-lg border border-emerald-200 bg-[#ECFDF5] p-3">
+                                                  <p className="ui-secondary text-sm font-bold text-[#0F172A]">{rankingResult.rankingMode === 'exact' ? 'Kết quả học bổng theo dữ liệu kỳ' : 'Đánh giá học bổng'}</p>
+                                                  <p className="ui-meta mt-1 text-xs leading-5 text-[#334155]">{rankingResult.rankingMode === 'exact'
+                                                    ? rankingResult.scholarshipStatus || 'Chưa có dữ liệu'
+                                                    : rankingResult.benchmarkSource === 'imported'
+                                                      ? scholarshipStatus.label
+                                                      : 'Khả năng đạt học bổng rất cao. Tiếp tục duy trì GPA và điểm rèn luyện để tăng cơ hội nhận học bổng.'}</p>
+                                              </div>
+                                          </div>
+                                      </div>
+                                  ) : (
+                                      <div className="flex flex-col max-h-[300px]">
+                                          <div className="ui-meta p-3 bg-gray-50 border-b border-gray-200 text-xs text-gray-500 italic">Chọn nguồn dữ liệu (Kỳ học cũ)...</div>
+                                          <div className="overflow-y-auto custom-scrollbar p-2 space-y-1">
+                                              {loadingSemesters ? (
+                                                  <div className="ui-muted ui-meta py-4 text-center text-xs text-gray-400">Đang tải...</div>
+                                              ) : availableSemesters.length > 0 ? (
+                                                  availableSemesters.map((semId) => {
+                                                      const semesterRank = semesterRanks[semId];
+                                                      const rankLabel = Number.isFinite(semesterRank) ? `Hạng #${semesterRank}` : loadingSemesterRanks ? 'Đang tải...' : 'Chưa có hạng';
+                                                      return (
+                                                      <button key={semId} onClick={() => handleSelectReferenceSemester(semId)} className="ui-action w-full text-left px-3 py-2.5 hover:bg-blue-50 hover:text-[#003375] rounded-lg transition-all text-sm font-medium text-gray-700 flex justify-between items-center group">
+                                                          <span>Dữ liệu {mapIdToDisplay(semId)}{semesterModes[semId] === 'exact' ? ' · Chính thức' : ''} - {rankLabel}</span>
+                                                          <ChevronRight size={14} className="opacity-0 group-hover:opacity-100 transition-opacity text-[#003375]"/>
+                                                      </button>
+                                                      );
+                                                  })
+                                              ) : (
+                                                  <div className="py-6 text-center"><p className="ui-muted ui-secondary text-xs text-gray-400 mb-2">Chưa có dữ liệu.</p></div>
+                                              )}
+                                          </div>
+                                          {rankingError && <div className="ui-danger-text ui-meta p-2 bg-red-50 text-red-600 text-xs text-center border-t border-red-200 flex items-center justify-center gap-1"><AlertCircle size={12}/> {rankingError}</div>}
+                                      </div>
+                                  )}
+                              </div>
+                          </div>
+                      )}
+                  </div>
+              )}
+
+            <div className="semester-metrics" role="group" aria-label="Thông tin học kỳ">
+                <div className="semester-metric semester-metric--credits">
+                    <span className="semester-metric-label">Tín chỉ</span>
+                    <span className="semester-metric-value">{isValidFormat ? totalRegisteredCredits : '-'}</span>
+                </div>
+                <div className="semester-metric semester-metric--gpa4">
+                    <span className="semester-metric-label"><span className="semester-label-mobile">GPA (4)</span><span className="semester-label-desktop">GPA (4 / 10)</span></span>
+                    <span className="semester-metric-value">{hasData && isValidFormat ? semGPA4.toFixed(2) : '-'}</span>
+                </div>
+                <div className="semester-metric semester-metric--gpa10">
+                    <span className="semester-metric-label semester-label-mobile">GPA (10)</span>
+                    <span className="semester-gpa-separator" aria-hidden="true">/</span>
+                    <span className="semester-metric-value">{hasData && isValidFormat ? semGPA10.toFixed(2) : '-'}</span>
+                </div>
+                <div className="semester-metric semester-metric--training" data-transcript-editable="true">
+                    <span className="semester-metric-label">ĐRL</span>
+                    <input
+                        type="number" min="0" max="100" placeholder="0"
+                        disabled={!isValidFormat}
+                        readOnly={isReadOnly}
+                        aria-readonly={isReadOnly}
+                        aria-label="Điểm rèn luyện"
+                        inputMode="numeric"
+                        className="ui-input semester-training-input text-center font-bold outline-none"
+                        value={semester.trainingScore ?? ''}
+                        onChange={(e) => handleTrainingScoreChange(e.target.value)}
+                        onKeyDown={(e) => { if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault(); }}
+                    />
+                </div>
+            </div>
+        </div>
+      </div>
+
+      {showRankMenu && hasData && isValidFormat && createPortal(
+        <Overlay
+          className="fixed inset-0 z-[100000] flex items-center justify-center bg-black/55 px-3 py-4 sm:px-6"
+          onClick={() => { setShowRankMenu(false); setIsSemesterChooserOpen(false); resetSemesterRanks(); resetResult(); }}
+        >
+          <div
+            className="flex max-h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-[#003375] px-4 py-3 text-white sm:px-5">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="hidden rounded-lg bg-white/15 p-2 sm:block">
+                  <BarChart2 size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="ui-card-title text-base font-bold sm:text-lg">Xếp hạng học kỳ</h4>
+                  <p className="ui-secondary mt-0.5 text-xs text-white/75">Chọn học kỳ bên trái để xem xếp hạng và đánh giá học bổng.</p>
+                </div>
+              </div>
+              <button
+                onClick={() => { setShowRankMenu(false); setIsSemesterChooserOpen(false); resetSemesterRanks(); resetResult(); }}
+                className="ui-action rounded-full p-2 transition-colors hover:bg-white/20"
+                title="Đóng"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="grid min-h-[420px] flex-1 overflow-hidden lg:grid-cols-[320px_1fr]">
+              <aside className="border-b border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:p-4 lg:border-b-0 lg:border-r">
+                <p className="ui-secondary text-xs font-bold uppercase tracking-wide text-[#64748B]">Học kỳ so sánh</p>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setIsSemesterChooserOpen((value) => !value);
+                  }}
+                  className="ui-action mt-2 flex w-full items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white px-3 py-2.5 text-left text-[#003375] shadow-sm transition-colors hover:bg-blue-50"
+                >
+                  <div className="min-w-0">
+                    <p className="ui-secondary text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">Đang xem</p>
+                    <p className="ui-secondary mt-0.5 truncate text-[13px] font-bold leading-snug sm:text-sm">
+                      {rankingResult ? mapIdToDisplay(rankingResult.semesterId) : 'Chọn học kỳ'}
+                    </p>
+                  </div>
+                  <ChevronDown
+                    size={18}
+                    className={`shrink-0 transition-transform ${isSemesterChooserOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {isSemesterChooserOpen && (
+                  <div className="mt-2 max-h-[26vh] space-y-1.5 overflow-y-auto pr-1 sm:max-h-[34vh] sm:space-y-2 lg:max-h-[58vh]">
+                    {loadingSemesters ? (
+                      <div className="rounded-lg border border-[#E2E8F0] bg-white py-6 text-center text-sm text-[#64748B]">Đang tải...</div>
+                    ) : availableSemesters.length > 0 ? (
+                      availableSemesters.map((semId) => {
+                        const semesterRank = semesterRanks[semId];
+                        const rankLabel = Number.isFinite(semesterRank) ? `#${semesterRank}` : loadingSemesterRanks ? 'Đang tải' : 'Chưa có hạng';
+                        const isSelected = rankingResult?.semesterId === semId;
+                        return (
+                          <button
+                            key={semId}
+                            onClick={() => handleSelectReferenceSemester(semId)}
+                            className={`ui-action w-full rounded-xl border px-3 py-2.5 text-left transition-colors sm:py-3 ${
+                              isSelected
+                                ? 'border-blue-300 bg-blue-50 text-[#003375]'
+                                : 'border-[#E2E8F0] bg-white text-[#334155] hover:border-blue-300 hover:bg-blue-50 hover:text-[#003375]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-[13px] font-bold leading-snug sm:text-sm">{mapIdToDisplay(semId)}{semesterModes[semId] === 'exact' ? ' · Chính thức' : ''}</span>
+                              <ChevronRight size={16} className="shrink-0" />
+                            </div>
+                            <div className="ui-meta mt-0.5 text-[11px] font-semibold text-[#64748B] sm:mt-1 sm:text-xs">Hạng: {rankLabel}</div>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <div className="rounded-lg border border-[#E2E8F0] bg-white py-6 text-center text-sm text-[#64748B]">Chưa có dữ liệu.</div>
+                    )}
+                  </div>
+                )}
+              </aside>
+
+              <section className="overflow-y-auto bg-white p-4 sm:p-5">
+                {rankingLoading ? (
+                  <div className="flex h-full min-h-[320px] flex-col items-center justify-center text-[#003375]">
+                    <Loader2 size={34} className="mb-3 animate-spin" />
+                    <span className="text-sm font-semibold">Đang tính toán xếp hạng...</span>
+                  </div>
+                ) : rankingResult ? (
+                  <div>
+                    <div className="mb-4">
+                      <h5 className="text-2xl font-bold text-[#0F172A]">Xếp hạng học kỳ</h5>
+                      <p className="ui-secondary mt-1 text-sm text-[#64748B]">{mapIdToDisplay(rankingResult.semesterId)}</p>
+                      {rankingStatus && <p className="ui-secondary mt-1 text-xs text-[#64748B]">{rankingStatus}</p>}
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                        <p className="ui-secondary text-sm font-semibold text-[#64748B]">GPA học kỳ</p>
+                        <p className="ui-numeric mt-2 text-3xl font-bold text-[#0F172A]">
+                          {semGPA4.toFixed(2)} <span className="text-sm font-medium text-[#64748B]">/ 4.0</span>
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                        <p className="ui-secondary text-sm font-semibold text-[#64748B]">Điểm rèn luyện</p>
+                        <p className="ui-numeric mt-2 text-3xl font-bold text-[#0F172A]">
+                          {semester.trainingScore ?? 0} <span className="text-sm font-medium text-[#64748B]">/ 100</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 overflow-hidden rounded-xl border border-[#E2E8F0]">
+                      <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+                        <span className="text-sm font-semibold text-[#64748B]">Top toàn trường</span>
+                        <span className="text-base font-bold text-[#0F172A]">{formatRankingPosition(rankingResult.rank, rankingResult.totalStudents)}</span>
+                      </div>
+                      {rankingResult.rankInClass && (
+                        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+                          <span className="text-sm font-semibold text-[#64748B]">Top trong lớp</span>
+                          <span className="text-base font-bold text-[#0F172A]">#{rankingResult.rankInClass} / {rankingResult.totalInClass}</span>
+                        </div>
+                      )}
+                      {rankingResult.rankInMajor && (
+                        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+                          <span className="text-sm font-semibold text-[#64748B]">Top trong ngành</span>
+                          <span className="text-base font-bold text-[#0F172A]">#{rankingResult.rankInMajor} / {rankingResult.totalInMajor}</span>
+                        </div>
+                      )}
+                      <div className="flex items-start justify-between gap-4 px-4 py-3">
+                        <span className="text-sm font-semibold text-[#64748B]">Ngành</span>
+                        <span className="text-right text-base font-semibold text-[#0F172A]">{rankingResult.major || 'Chưa có dữ liệu'}</span>
+                      </div>
+                    </div>
+
+                    <div className={`mt-4 rounded-xl border p-4 ${scholarshipRankAssessment.className}`}>
+                      <p className="ui-secondary text-base font-bold text-[#0F172A]">{rankingResult.rankingMode === 'exact' ? 'Kết quả học bổng theo dữ liệu kỳ' : 'Đánh giá học bổng'}</p>
+                      <p className="ui-secondary mt-1 text-sm leading-6 text-[#334155]">
+                        {rankingResult.rankingMode === 'exact'
+                          ? rankingResult.scholarshipStatus || 'Chưa có dữ liệu'
+                          : rankingResult.benchmarkSource === 'imported'
+                            ? scholarshipStatus.label
+                            : scholarshipRankAssessment.text}
+                      </p>
+                    </div>
+
+                    {rankingError && (
+                      <div className="ui-danger-text mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+                        <AlertCircle size={14} />
+                        {rankingError}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex h-full min-h-[320px] flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center">
+                    <BarChart2 size={36} className="mb-3 text-[#94A3B8]" />
+                    <h5 className="text-lg font-bold text-[#0F172A]">Chọn học kỳ để xem xếp hạng</h5>
+                    <p className="ui-body mt-1 max-w-md text-sm text-[#64748B]">Danh sách học kỳ nằm ở cột bên trái. Chọn một kỳ để xem top toàn trường, lớp, ngành và đánh giá học bổng.</p>
+                    {rankingError && (
+                      <div className="ui-danger-text mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+                        <AlertCircle size={14} />
+                        {rankingError}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        </Overlay>,
+        document.body
+      )}
+
+      {false && showRankMenu && hasData && isValidFormat && (
+        <div className="border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-3 sm:px-6 sm:py-4">
+          <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+            <div className="flex flex-col gap-2 bg-[#003375] px-4 py-3 text-white sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h4 className="ui-card-title flex items-center gap-2 text-base font-bold">
+                  <BarChart2 size={16} />
+                  Xếp hạng học kỳ
+                </h4>
+                <p className="ui-secondary mt-1 text-xs text-white/75">
+                  Chọn kỳ so sánh và xem xếp hạng học bổng theo dữ liệu hiện có.
+                </p>
+              </div>
+              <button
+                onClick={() => { setShowRankMenu(false); resetSemesterRanks(); }}
+                className="ui-action self-start rounded-full p-1.5 transition-colors hover:bg-white/20 sm:self-auto"
+                title="Đóng"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {rankingLoading ? (
+              <div className="flex flex-col items-center justify-center bg-[#F8FAFC] py-10 text-[#003375]">
+                <Loader2 size={32} className="mb-2 animate-spin" />
+                <span className="text-sm font-medium">Đang tính toán...</span>
+              </div>
+            ) : rankingResult ? (
+              <div className="bg-[#F8FAFC] p-4 sm:p-5">
+                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <h5 className="text-lg font-bold text-[#0F172A]">Xếp hạng học kỳ</h5>
+                    <p className="ui-secondary mt-1 text-sm text-[#64748B]">{mapIdToDisplay(rankingResult.semesterId)}</p>
+                    {rankingStatus && <p className="ui-secondary mt-1 text-xs text-[#64748B]">{rankingStatus}</p>}
+                  </div>
+                  <button
+                    onClick={() => resetResult()}
+                    className="ui-action inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#334155] transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-[#003375]"
+                  >
+                    <ChevronLeft size={15} />
+                    Chọn kỳ khác
+                  </button>
+                </div>
+
+                <div className="grid gap-3 lg:grid-cols-[0.85fr_1.15fr]">
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                    <p className="ui-secondary text-xs font-semibold uppercase tracking-wide text-[#64748B]">Tổng quan</p>
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                        <p className="ui-secondary text-xs font-semibold text-[#64748B]">GPA học kỳ</p>
+                        <p className="ui-numeric mt-1 text-2xl font-bold text-[#0F172A]">
+                          {semGPA4.toFixed(2)} <span className="text-sm font-medium text-[#64748B]">/ 4.0</span>
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                        <p className="ui-secondary text-xs font-semibold text-[#64748B]">Điểm rèn luyện</p>
+                        <p className="ui-numeric mt-1 text-2xl font-bold text-[#0F172A]">
+                          {semester.trainingScore ?? 0} <span className="text-sm font-medium text-[#64748B]">/ 100</span>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+                    <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+                      <span className="text-sm font-semibold text-[#64748B]">Top toàn trường</span>
+                      <span className="text-base font-bold text-[#0F172A]">{formatRankingPosition(rankingResult.rank, rankingResult.totalStudents)}</span>
+                    </div>
+                    {rankingResult.rankInClass && (
+                      <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+                        <span className="text-sm font-semibold text-[#64748B]">Top trong lớp</span>
+                        <span className="text-base font-bold text-[#0F172A]">#{rankingResult.rankInClass} / {rankingResult.totalInClass}</span>
+                      </div>
+                    )}
+                    {rankingResult.rankInMajor && (
+                      <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+                        <span className="text-sm font-semibold text-[#64748B]">Top trong ngành</span>
+                        <span className="text-base font-bold text-[#0F172A]">#{rankingResult.rankInMajor} / {rankingResult.totalInMajor}</span>
+                      </div>
+                    )}
+                    <div className="flex items-start justify-between gap-4 px-4 py-3">
+                      <span className="text-sm font-semibold text-[#64748B]">Ngành</span>
+                      <span className="text-base font-semibold text-[#0F172A] text-right">{rankingResult.major || 'Chưa có dữ liệu'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 rounded-xl border border-emerald-200 bg-[#ECFDF5] p-4">
+                  <p className="ui-secondary text-base font-bold text-[#0F172A]">{rankingResult.rankingMode === 'exact' ? 'Kết quả học bổng theo dữ liệu kỳ' : 'Đánh giá học bổng'}</p>
+                  <p className="mt-1 text-sm leading-6 text-[#334155]">
+                    {rankingResult.rankingMode === 'exact'
+                      ? rankingResult.scholarshipStatus || 'Chưa có dữ liệu'
+                      : rankingResult.benchmarkSource === 'imported'
+                        ? scholarshipStatus.label
+                        : 'Khả năng đạt học bổng rất cao. Tiếp tục duy trì GPA và điểm rèn luyện để tăng cơ hội nhận học bổng.'}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-[#F8FAFC] p-4 sm:p-5">
+                <div className="mb-3">
+                  <h5 className="text-base font-bold text-[#0F172A]">Chọn học kỳ so sánh</h5>
+                  <p className="ui-secondary mt-1 text-sm text-[#64748B]">Dữ liệu xếp hạng sẽ được áp dụng cho học kỳ bạn chọn.</p>
+                </div>
+                {loadingSemesters ? (
+                  <div className="rounded-lg border border-[#E2E8F0] bg-white py-8 text-center text-sm text-[#64748B]">Đang tải...</div>
+                ) : availableSemesters.length > 0 ? (
+                  <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                    {availableSemesters.map((semId) => {
+                      const semesterRank = semesterRanks[semId];
+                      const rankLabel = Number.isFinite(semesterRank) ? `Hạng #${semesterRank}` : loadingSemesterRanks ? 'Đang tải...' : 'Chưa có hạng';
+                      return (
+                        <button
+                          key={semId}
+                          onClick={() => handleSelectReferenceSemester(semId)}
+                          className="ui-action flex items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-3 py-3 text-left text-sm font-semibold text-[#334155] transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-[#003375]"
+                        >
+                          <span>Dữ liệu {mapIdToDisplay(semId)}{semesterModes[semId] === 'exact' ? ' · Chính thức' : ''} - {rankLabel}</span>
+                          <ChevronRight size={16} className="shrink-0 text-[#003375]" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-[#E2E8F0] bg-white py-8 text-center text-sm text-[#64748B]">Chưa có dữ liệu.</div>
+                )}
+                {rankingError && (
+                  <div className="ui-danger-text mt-3 flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+                    <AlertCircle size={14} />
+                    {rankingError}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isValidFormat ? (
+        <>
+            {semester.subjects.length > 0 && (
+                <div className="px-3 py-2 sm:px-6 sm:py-2 bg-gray-50/50 border-b border-gray-300 flex flex-row gap-2 justify-between sm:justify-end items-center">
+                    <button onClick={handleSortToggle} className={`ui-action shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-lg border text-[11px] sm:text-sm font-medium transition-all active:scale-95 ${sortOrder ? 'bg-blue-50 border-blue-300 text-[#003375]' : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50'}`} title="Sắp xếp theo điểm">
+                        {sortOrder === 'desc' ? (<><ArrowDown className="text-yellow-500 w-3.5 h-3.5 sm:w-4 sm:h-4"/><span>Cao ➝ Thấp</span></>) : sortOrder === 'asc' ? (<><ArrowUp className="text-yellow-500 w-3.5 h-3.5 sm:w-4 sm:h-4"/><span>Thấp ➝ Cao</span></>) : (<><ListFilter className="w-3.5 h-3.5 sm:w-4 sm:h-4"/><span>Sắp xếp</span></>)}
+                    </button>
+
+                    <div className="relative shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                playClick();
+                                setShowScoreColumns((value) => !value);
+                            }}
+                            className={`ui-action flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-all active:scale-95 sm:px-3 sm:text-sm ${
+                                showScoreColumns ? 'border-blue-300 bg-blue-50 text-[#003375]' : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'
+                            }`}
+                            title="Ẩn/hiện cột điểm"
+                        >
+                            <Filter className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                            <span>Cột</span>
+                        </button>
+
+                        {showScoreColumns && (
+                            <div className="absolute left-0 top-full z-30 mt-2 w-36 rounded-xl border border-gray-300 bg-white p-2 shadow-xl">
+                                {scoreColumnConfig.map((column) => (
+                                    <label key={column.key} className="ui-secondary flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2 py-2 text-xs font-semibold text-gray-700 hover:bg-blue-50 hover:text-[#003375]">
+                                        <span>{column.label}</span>
+                                        <input
+                                            type="checkbox"
+                                            checked={visibleScoreColumns[column.key]}
+                                            onChange={(event) => {
+                                                playClick();
+                                                setVisibleScoreColumns((prev) => ({ ...prev, [column.key]: event.target.checked }));
+                                            }}
+                                            className="h-3.5 w-3.5 rounded border-gray-300 text-[#003375] focus:ring-[#003375]"
+                                        />
+                                    </label>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="relative flex-1 sm:w-64 sm:flex-none">
+                        <Search className="ui-muted absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        <input type="text" placeholder="Tìm môn học..." className="ui-input w-full pl-8 pr-7 py-1.5 text-[11px] sm:text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#003375] focus:border-[#003375] transition-colors hover:border-gray-400" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+                        {searchTerm && (<button onClick={() => { playClick(); setSearchTerm(''); }} className="ui-muted ui-action absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 hover:scale-110 transition-transform"><X className="w-3 h-3 sm:w-3.5 sm:h-3.5" /></button>)}
+                    </div>
+                </div>
+            )}
+
+            <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                <thead className="ui-meta text-xs text-white uppercase bg-[#003375] border-b border-[#002855]">
+                    <tr>
+                        <th className="ui-meta px-3 py-3 w-10 text-center">STT</th>
+                        {visibleScoreColumnConfig.map((column) => (
+                            <th key={column.key} className="ui-meta px-2 py-3 w-14 text-center">{column.label}</th>
+                        ))}
+                        <th className="ui-meta px-3 py-3 min-w-[180px]">Môn học</th>
+                        <th className="ui-meta px-2 py-3 w-12 text-center">TC</th>
+                        <th className="ui-meta px-2 py-3 w-14 text-center">TB(10)</th>
+                        <th className="ui-meta px-2 py-3 w-14 text-center">Chữ</th>
+                        <th className="ui-meta px-2 py-3 w-14 text-center">TB(4)</th>
+                        <th className="ui-meta px-3 py-3 w-20 text-center">Trạng thái</th>
+                        <th className="ui-meta px-2 py-3 w-8"></th>
+                    </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                    {processedSubjects.length > 0 ? (
+                        processedSubjects.map((subject, sIdx) => {
+                        const avg10 = calculateSubjectAverage(subject);
+                        const { scale4: avg4, letter } = avg10 !== null ? getGradeDetails(avg10) : { scale4: null, letter: '-' };
+                        const status = getSubjectStatus(avg10);
+                        
+                        let statusClass = "text-gray-400";
+                        let statusText = "-";
+                        let rowClass = "hover:bg-blue-50/30";
+
+                        if (status === GradeStatus.FAIL) {
+                            statusClass = "bg-red-50 border border-red-200 text-[#990000] font-bold";
+                            statusText = "Rớt";
+                            rowClass = "bg-red-50/20 hover:bg-red-50/50";
+                        } else if (status === GradeStatus.IMPROVE) {
+                            statusClass = "bg-yellow-50 border border-yellow-200 text-yellow-700";
+                            statusText = "Đạt";
+                        } else if (status === GradeStatus.PASS) {
+                            statusClass = "bg-green-50 border border-green-200 text-green-700 font-bold";
+                            statusText = "Đạt";
+                        }
+
+                        return (
+                            <tr key={subject.id} className={`${rowClass} transition-colors duration-150 group`}>
+                                <td className="px-3 py-2 text-center text-gray-500">{sIdx + 1}</td>
+                                
+                                {visibleScoreColumnConfig.map((column) => (
+                                    <td key={column.key} className="px-1 py-2" data-transcript-editable="true">
+                                        <ScoreInput value={subject[column.key as keyof Subject] as number | null} disabled={isReadOnly} onChange={(val) => handleSubjectChange(subject.id, column.key as keyof Subject, val)} />
+                                    </td>
+                                ))}
+
+                                <td className="px-3 py-2" data-transcript-editable="true">
+                                    <input type="text" readOnly={isReadOnly} aria-readonly={isReadOnly} className="ui-input w-full bg-transparent border-b border-transparent focus:border-[#003375] focus:outline-none p-1 font-medium text-gray-800 transition-colors group-hover:text-[#003375] read-only:cursor-default" value={subject.name} onChange={(e) => !isReadOnly && handleSubjectChange(subject.id, 'name', e.target.value)} />
+                                    <div className="flex items-center gap-2 mt-1">
+                                        <label className="ui-secondary text-[10px] text-gray-500 flex items-center gap-1 cursor-pointer select-none hover:text-[#003375] transition-colors">
+                                            <input type="checkbox" aria-readonly={isReadOnly} checked={subject.isNonGPA} onChange={(e) => { if (isReadOnly) return; playClick(); handleSubjectChange(subject.id, 'isNonGPA', e.target.checked); }} className={`rounded text-[#003375] border-gray-300 focus:ring-[#003375] w-3 h-3 mr-1 ${isReadOnly ? 'opacity-60' : ''}`} />
+                                            Không tính GPA
+                                        </label>
+                                    </div>
+                                </td>
+                                
+                                <td className="px-1 py-2" data-transcript-editable="true">
+                                    <input type="number" readOnly={isReadOnly} aria-readonly={isReadOnly} className="ui-input w-full bg-white border border-gray-300 rounded p-1 text-center font-semibold text-gray-700 focus:ring-1 focus:ring-[#003375] focus:border-[#003375] hover:border-gray-400 read-only:bg-gray-50 read-only:cursor-default" value={subject.credits} onChange={(e) => !isReadOnly && handleSubjectChange(subject.id, 'credits', parseInt(e.target.value) || 0)} />
+                                </td>
+                                
+                                <td className="px-2 py-2 text-center font-bold text-[#990000]">{avg10 !== null ? avg10.toFixed(1) : '-'}</td>
+                                <td className="px-2 py-2 text-center font-bold text-gray-700">{letter}</td>
+                                <td className="px-2 py-2 text-center font-bold text-[#003375]">{avg4 !== null ? avg4.toFixed(1) : '-'}</td>
+                                <td className="px-3 py-2 text-center"><span className={`ui-meta px-2 py-1 rounded text-xs block w-full text-center ${statusClass}`}>{statusText}</span></td>
+                                <td className="px-2 py-2 text-center" data-transcript-editable="true">
+                                    <button onClick={() => removeSubject(subject.id)} disabled={isReadOnly} className="ui-muted ui-danger-text ui-action text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all p-1.5 border border-transparent hover:border-red-200 active:scale-90 disabled:opacity-40 disabled:pointer-events-none" title="Xóa môn"><Trash2 size={16} /></button>
+                                </td>
+                            </tr>
+                        );
+                        })
+                    ) : (
+                        <tr><td colSpan={8 + visibleScoreColumnConfig.length} className="py-8 text-center text-gray-500">Không tìm thấy môn học nào phù hợp với "{searchTerm}"</td></tr>
+                    )}
+                </tbody>
+                </table>
+            </div>
+            
+            <div className="px-6 py-3 bg-gray-50 border-t border-gray-300 rounded-b-xl flex justify-between items-center">
+                <span data-transcript-editable="true">
+                    <button onClick={addSubject} disabled={isReadOnly} className="ui-action flex items-center gap-1 text-sm font-bold text-[#003375] border border-gray-300 bg-white hover:bg-gray-100 rounded-lg px-3 py-1.5 transition-colors active:scale-95 disabled:opacity-50 disabled:pointer-events-none"><Plus size={16} /> Thêm môn học</button>
+                </span>
+            </div>
+        </>
+      ) : (
+          <div className="p-8 text-center bg-red-50/40 border-t border-red-300 flex flex-col items-center justify-center rounded-b-xl">
+              <ShieldAlert className="ui-danger-text text-red-500 mb-2 w-10 h-10 animate-pulse" />
+              <p className="ui-secondary text-red-700 font-bold mb-1">Nội dung học kỳ đang bị khóa</p>
+              <p className="ui-danger-text ui-body text-red-600 text-xs max-w-sm">Tên học kỳ không hợp lệ. Vui lòng chọn một tên học kỳ có sẵn trong danh sách phía trên để mở khóa tính năng nhập điểm!</p>
+          </div>
+      )}
+    </div>
+  );
+};
+
+
+// ============================================================================
+// 5. MAIN COMPONENT: DASHBOARD
+// ============================================================================
+interface DashboardProps {
+    data: UserData;
+    onSetSemesters: (semesters: Semester[]) => void;
+    onSaveSemesters?: (semesters: Semester[]) => Promise<void>;
+    onTargetChange: (newTarget: number) => void;
+    showSecurityNotice: boolean;
+    onUpdateSemester: (index: number, updatedSem: Semester) => void;
+    onRemoveSemester: (index: number) => void;
+    onAddSemester: () => void;
+    onExportPDF: () => void;
+    onImportPDF: () => void;
+    isImporting: boolean;
+    fileInputRef: React.RefObject<HTMLInputElement>;
+    onFileUpload: (
+        e: React.ChangeEvent<HTMLInputElement>,
+        onImportedSemesters?: (semesters: Semester[]) => void,
+    ) => void;
+    isGuest?: boolean;
+    onRequireOnboarding?: () => void;
+    currentUserId?: string | null;
+}
+
+export const Dashboard: React.FC<DashboardProps> = ({ 
+    data, 
+    onSetSemesters,
+    onSaveSemesters,
+    onTargetChange, 
+    showSecurityNotice,
+    onUpdateSemester,
+    onRemoveSemester,
+    onAddSemester,
+    onImportPDF,
+    isImporting,
+    fileInputRef,
+    onFileUpload,
+    isGuest,
+    onRequireOnboarding,
+    currentUserId
+}) => {
+    const navigate = useNavigate();
+    const location = useLocation();
+
+    useEffect(() => {
+        document.title = "Tổng quan | HUB Planner";
+    }, []);
+
+    const { isAdmin, isAuditor, loading } = useUserRole();
+    const [adminUsers, setAdminUsers] = useState<any[]>([]);
+    const [loadingAdmin, setLoadingAdmin] = useState(false);
+    const [selectedUserOverview, setSelectedUserOverview] = useState<UserData | null>(null);
+    const [selectedAdminUserId, setSelectedAdminUserId] = useState<string | null>(null);
+    const isViewingAsAuditor = isAuditor && selectedUserOverview !== null;
+
+    const saveAdminUserUpdate = async (newData: UserData) => {
+    if (!selectedAdminUserId || isAuditor) return;
+        try {
+            await updateProfilePrivate(selectedAdminUserId, { data: newData });
+
+            setAdminUsers(prevUsers => prevUsers.map(u => 
+                u.id === selectedAdminUserId ? { ...u, data: newData, updated_at: new Date().toISOString() } : u
+            ));
+            
+        } catch (error) {
+            console.error("Lỗi cập nhật user:", error);
+        }
+    };
+    
+    const [adminSearch, setAdminSearch] = useState('');
+    const [adminMode, setAdminMode] = useState<'list' | 'detail'>('list');
+    
+    const isStudentManagementRoute = location.pathname === '/admin/students' || location.pathname.startsWith('/admin/students/');
+
+    useEffect(() => {
+        if ((isAdmin || isAuditor) && isStudentManagementRoute && adminMode === 'list' && location.pathname !== '/admin/students') {
+            navigate('/admin/students', { replace: true });
+        }
+    }, [isAdmin, isAuditor, adminMode, isStudentManagementRoute, location.pathname, navigate]);
+    
+    const [currentPage, setCurrentPage] = useState(1);
+    const [pageInput, setPageInput] = useState('1');
+    const [adminSort, setAdminSort] = useState<string>('updated_desc');
+    
+    const [adminFilterCohort, setAdminFilterCohort] = useState<string>('all');
+    const [adminFilterMajor, setAdminFilterMajor] = useState<string>('all');
+
+    const itemsPerPage = 20;
+
+    useEffect(() => { 
+        setCurrentPage(1); 
+        setPageInput('1'); 
+    }, [adminSearch, adminSort, adminFilterCohort, adminFilterMajor]);
+
+    const prevStudentNameRef = useRef(data.studentName);
+    
+    useEffect(() => {
+    if ((isAdmin || isAuditor) && data.studentName !== prevStudentNameRef.current) {
+        setAdminMode('detail');
+    }
+    prevStudentNameRef.current = data.studentName;
+}, [data.studentName, isAdmin, isAuditor]);
+
+    const [showRankingModal, setShowRankingModal] = useState(false);
+    const [showFailedModal, setShowFailedModal] = useState(false);
+    const [showYearlyModal, setShowYearlyModal] = useState(false);
+    const [showPdfExportModal, setShowPdfExportModal] = useState(false);
+    const [showReportModal, setShowReportModal] = useState(false);
+    const [showAdminExcelModal, setShowAdminExcelModal] = useState(false);
+    const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+    // The cursor-backed panel is deliberately admin-only. Auditor capabilities
+    // remain available through their dedicated moderation surfaces and must not
+    // acquire student-directory access merely by opening /admin/students.
+    const showAdminPanel = isAdmin && adminMode === 'list' && isStudentManagementRoute;
+    // Retained temporarily only so the legacy detail view still type-checks.
+    // It must never perform the former cached, broad staff-profile lookup.
+    const useLegacyAdminStudentList = false;
+
+    const adminSearchQuery = adminSearch.trim();
+    const hasAdminSearchQuery = adminSearchQuery.length >= 2;
+    // Do not persist directory results in browser storage. The retired legacy
+    // path remains type-only until its detail view is removed in a later change.
+    const readAdminSearchCache = (_query: string) => null;
+    const writeAdminSearchCache = (_query: string, _users: any[]) => undefined;
+
+    const fetchAdminData = async (searchOverride = adminSearch, options: { force?: boolean } = {}) => {
+        const query = searchOverride.trim();
+        if (query.length < 2) {
+            setAdminUsers([]);
+            setLoadingAdmin(false);
+            return;
+        }
+
+        if (!options.force) {
+            const cachedUsers = readAdminSearchCache(query);
+            if (cachedUsers) {
+                setAdminUsers(cachedUsers);
+                setCurrentPage(1);
+                setPageInput('1');
+                return;
+            }
+        }
+
+        setLoadingAdmin(true);
+        try {
+            const safeQuery = query.replace(/[%,_]/g, ' ').trim();
+            const allProfiles = await searchStaffProfiles(safeQuery, { limit: 80 });
+            const profileInfoMap = allProfiles.reduce((map: Record<string, any>, row: any) => {
+                map[row.id] = row;
+                return map;
+            }, {});
+
+            const baseUsers = allProfiles.map(profile => {
+                const profileInfo = profileInfoMap[profile.id] || {};
+                return ({
+                ...profile,
+                data: {
+                    studentName: profileInfo.student_name || profile.full_name || '',
+                    programName: profileInfo.program_name || '',
+                    cohort: profileInfo.cohort || '',
+                    majorName: profileInfo.major_name || '',
+                    specializationName: profileInfo.specialization_name || '',
+                },
+                isProfileSummary: true,
+                updated_at: profileInfo.updated_at || profile.updated_at,
+            });
+            });
+
+            setAdminUsers(baseUsers);
+            setCurrentPage(1);
+            setPageInput('1');
+            writeAdminSearchCache(query, baseUsers);
+        } finally {
+            setLoadingAdmin(false);
+        }
+    };
+
+    useEffect(() => {
+        if (!useLegacyAdminStudentList || !showAdminPanel) return;
+
+        if (!hasAdminSearchQuery) {
+            setAdminUsers([]);
+            setLoadingAdmin(false);
+            return;
+        }
+
+        const timer = window.setTimeout(() => {
+            fetchAdminData(adminSearchQuery);
+        }, 450);
+
+        return () => window.clearTimeout(timer);
+    }, [showAdminPanel, adminSearchQuery]);
+
+    const handleOpenAdminUserDetail = async (user: any) => {
+        playClick();
+        setSelectedAdminUserId(user.id);
+        setSelectedUserOverview(user.data || { ...data, studentName: 'Chưa có data' });
+        setAdminMode('detail');
+        window.history.pushState(null, '', `/admin/students/${user.student_code || user.id}`);
+
+        if (!user.isProfileSummary) return;
+
+        try {
+            const fullPrivate = await fetchProfilePrivate(user.id);
+            if (!fullPrivate?.data) return;
+
+            setSelectedUserOverview(fullPrivate.data as UserData);
+            setAdminUsers(prev => prev.map(item => item.id === user.id ? {
+                ...item,
+                data: fullPrivate.data,
+                isProfileSummary: false,
+                updated_at: fullPrivate.updated_at || item.updated_at,
+                email: fullPrivate.email || item.email,
+            } : item));
+        } catch (error) {
+            console.warn('Không thể tải dữ liệu chi tiết sinh viên:', error);
+        }
+    };
+
+    const { adminCohorts, adminMajors } = useMemo(() => {
+        const cSet = new Set<string>();
+        const mSet = new Set<string>();
+
+        adminUsers.forEach(u => {
+            if (u.data?.cohort) cSet.add(u.data.cohort);
+            if (u.data?.majorName) mSet.add(u.data.majorName);
+        });
+
+        return {
+            adminCohorts: Array.from(cSet).sort(),
+            adminMajors: Array.from(mSet).sort()
+        };
+    }, [adminUsers]);
+
+    const baseFilteredUsers = useMemo(() => {
+        return adminUsers
+            .filter(u => {
+                const matchSearch = (u.student_code && u.student_code.toLowerCase().includes(adminSearch.toLowerCase())) ||
+                    (u.full_name && u.full_name.toLowerCase().includes(adminSearch.toLowerCase())) ||
+                    (u.data?.studentName && u.data.studentName.toLowerCase().includes(adminSearch.toLowerCase()));
+                
+                const matchCohort = adminFilterCohort === 'all' || u.data?.cohort === adminFilterCohort;
+                const matchMajor = adminFilterMajor === 'all' || u.data?.majorName === adminFilterMajor;
+
+                return matchSearch && matchCohort && matchMajor;
+            });
+    }, [adminUsers, adminSearch, adminFilterCohort, adminFilterMajor]);
+
+    const processedAdminUsers = useMemo(() => {
+        let result = [...baseFilteredUsers];
+
+        result.sort((a, b) => {
+            if (adminSort === 'mssv_asc') return (a.student_code || '').localeCompare(b.student_code || '');
+            if (adminSort === 'mssv_desc') return (b.student_code || '').localeCompare(a.student_code || '');
+            if (adminSort === 'name_asc') {
+                const nameA = a.full_name || a.data?.studentName || '';
+                const nameB = b.full_name || b.data?.studentName || '';
+                return nameA.localeCompare(nameB);
+            }
+            if (adminSort === 'name_desc') {
+                const nameA = a.full_name || a.data?.studentName || '';
+                const nameB = b.full_name || b.data?.studentName || '';
+                return nameB.localeCompare(nameA);
+            }
+            if (adminSort === 'cohort_asc') return (a.data?.cohort || '').localeCompare(b.data?.cohort || '');
+            if (adminSort === 'cohort_desc') return (b.data?.cohort || '').localeCompare(a.data?.cohort || '');
+            if (adminSort === 'created_asc') return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
+            if (adminSort === 'created_desc') return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+            if (adminSort === 'updated_asc') return new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime();
+            
+            return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+        });
+
+        return result;
+    }, [baseFilteredUsers, adminSort]);
+
+    const handleSortClick = (column: string) => {
+        playClick();
+        if (adminSort.startsWith(column)) {
+            setAdminSort(adminSort.endsWith('_asc') ? `${column}_desc` : `${column}_asc`);
+        } else {
+            if (column === 'updated') {
+                setAdminSort(`${column}_desc`);
+            } else {
+                setAdminSort(`${column}_asc`);
+            }
+        }
+    };
+
+    const [isTranscriptEditing, setIsTranscriptEditing] = useState(false);
+    const [draftSemesters, setDraftSemesters] = useState<Semester[] | null>(null);
+    const [isSavingTranscript, setIsSavingTranscript] = useState(false);
+    const [transcriptSaveError, setTranscriptSaveError] = useState<string | null>(null);
+    const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
+    const editTranscriptButtonRef = useRef<HTMLButtonElement | null>(null);
+
+    const cloneSemesters = (semesters: Semester[]) => JSON.parse(JSON.stringify(semesters || [])) as Semester[];
+
+    const baseActiveData = useMemo(() => {
+        if (selectedUserOverview) {
+            return {
+                ...data,
+                ...selectedUserOverview,
+                semesters: selectedUserOverview.semesters || []
+            };
+        }
+        return data;
+    }, [selectedUserOverview, data]);
+
+    const activeData = useMemo(() => {
+        if (!selectedUserOverview && isTranscriptEditing && draftSemesters) {
+            return { ...baseActiveData, semesters: draftSemesters };
+        }
+        return baseActiveData;
+    }, [baseActiveData, draftSemesters, isTranscriptEditing, selectedUserOverview]);
+
+    useEffect(() => {
+        if (!isTranscriptEditing) setDraftSemesters(null);
+    }, [data.semesters, isTranscriptEditing]);
+
+    useEffect(() => {
+        if (!isTranscriptEditing) return;
+        const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+            event.preventDefault();
+            event.returnValue = '';
+        };
+        window.addEventListener('beforeunload', handleBeforeUnload);
+        return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+    }, [isTranscriptEditing]);
+
+    useEffect(() => {
+        if (!isTranscriptEditing) return;
+        const handleDocumentClick = (event: MouseEvent) => {
+            const target = event.target as HTMLElement | null;
+            const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+            if (!anchor || anchor.target || anchor.hasAttribute('download')) return;
+
+            const url = new URL(anchor.href, window.location.href);
+            if (url.origin !== window.location.origin) return;
+
+            const nextPath = `${url.pathname}${url.search}${url.hash}`;
+            const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+            if (nextPath === currentPath) return;
+
+            event.preventDefault();
+            event.stopPropagation();
+            setPendingNavigation(nextPath);
+        };
+
+        document.addEventListener('click', handleDocumentClick, true);
+        return () => document.removeEventListener('click', handleDocumentClick, true);
+    }, [isTranscriptEditing]);
+
+    const confirmPendingNavigation = () => {
+        if (!pendingNavigation) return;
+        setDraftSemesters(null);
+        setIsTranscriptEditing(false);
+        const nextPath = pendingNavigation;
+        setPendingNavigation(null);
+        navigate(nextPath);
+    };
+
+    const handleStartTranscriptEdit = () => {
+        playClick();
+        setTranscriptSaveError(null);
+        setDraftSemesters(cloneSemesters(baseActiveData.semesters));
+        setIsTranscriptEditing(true);
+    };
+
+    const handleImportTranscriptPdf = async () => {
+        if (isTranscriptEditing) {
+            onImportPDF();
+            return;
+        }
+
+        const shouldEnableEditing = await showConfirm({
+            title: 'Cần bật chế độ sửa bảng điểm',
+            message: 'Nhập điểm từ PDF sẽ thay thế nội dung trong bản nháp. Bạn có muốn bật chế độ "Sửa bảng điểm" và tiếp tục nhập PDF không?',
+            confirmText: 'Bật sửa và nhập PDF',
+            cancelText: 'Chưa nhập',
+            variant: 'question',
+        });
+        if (!shouldEnableEditing) return;
+
+        handleStartTranscriptEdit();
+        onImportPDF();
+    };
+
+    const handleImportedTranscriptSemesters = (semesters: Semester[]) => {
+        setTranscriptSaveError(null);
+        setDraftSemesters(cloneSemesters(semesters));
+        setIsTranscriptEditing(true);
+    };
+
+    const handleCancelTranscriptEdit = () => {
+        playClick();
+        setDraftSemesters(null);
+        setIsTranscriptEditing(false);
+    };
+
+    const handleReadOnlyTranscriptEditAttempt = async () => {
+        await showAlert({
+            title: 'Bảng điểm đang ở chế độ xem',
+            message: 'Để chỉnh sửa bảng điểm, bạn hãy bấm nút Chỉnh sửa ở phía trên cùng khu vực bảng điểm.',
+            confirmText: 'OK',
+            variant: 'info'
+        });
+        editTranscriptButtonRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        editTranscriptButtonRef.current?.focus({ preventScroll: true });
+    };
+
+    const handleSaveTranscriptEdit = async () => {
+        if (!draftSemesters || isSavingTranscript) return;
+        playClick();
+        setIsSavingTranscript(true);
+        try {
+            if (onSaveSemesters) await onSaveSemesters(draftSemesters);
+            else onSetSemesters(draftSemesters);
+            setTranscriptSaveError(null);
+            setDraftSemesters(null);
+            setIsTranscriptEditing(false);
+        } catch (error: any) {
+            setTranscriptSaveError(error?.message || 'Không thể lưu bảng điểm. Vui lòng thử lại.');
+        } finally {
+            setIsSavingTranscript(false);
+        }
+    };
+
+    const [showSemesterLookback, setShowSemesterLookback] = useState(false);
+
+    const handleLocalSetSemesters = (semesters: Semester[]) => {
+        if (selectedUserOverview) {
+            const newData = { ...activeData, semesters };
+            setSelectedUserOverview(newData);
+            saveAdminUserUpdate(newData); 
+        } else if (isTranscriptEditing) {
+            setDraftSemesters(semesters);
+        } else {
+            onSetSemesters(semesters);
+        }
+    };
+
+    const handleLocalTargetChange = (newTarget: number) => {
+        if (selectedUserOverview) {
+            const newData = { ...activeData, targetGPA: newTarget };
+            setSelectedUserOverview(newData);
+            saveAdminUserUpdate(newData); 
+        } else onTargetChange(newTarget);
+    };
+
+    const handleLocalUpdateSemester = (index: number, updatedSem: Semester) => {
+        if (selectedUserOverview) {
+            const newSems = [...activeData.semesters];
+            newSems[index] = updatedSem;
+            const newData = { ...activeData, semesters: newSems };
+            setSelectedUserOverview(newData);
+            saveAdminUserUpdate(newData); 
+        } else if (isTranscriptEditing) {
+            setDraftSemesters(prev => {
+                const source = prev || cloneSemesters(baseActiveData.semesters);
+                const next = [...source];
+                if (index < 0 || index >= next.length) return source;
+                next[index] = updatedSem;
+                return next;
+            });
+        } else {
+            onUpdateSemester(index, updatedSem);
+        }
+    };
+
+    const handleLocalRemoveSemester = (index: number) => {
+        if ((selectedUserOverview || isTranscriptEditing) && !window.confirm('Bạn có chắc muốn xóa học kỳ này không?')) return;
+        if (selectedUserOverview) {
+            const newSems = activeData.semesters.filter((_, i) => i !== index);
+            const newData = { ...activeData, semesters: newSems };
+            setSelectedUserOverview(newData);
+            saveAdminUserUpdate(newData); 
+        } else if (isTranscriptEditing) {
+            setDraftSemesters(prev => (prev || cloneSemesters(baseActiveData.semesters)).filter((_, i) => i !== index));
+        } else {
+            onRemoveSemester(index);
+        }
+    };
+
+    const handleLocalAddSemester = () => {
+        if (selectedUserOverview) {
+            const newSem: Semester = { id: Date.now().toString(), name: getNextTranscriptSemesterName(activeData.semesters), subjects: [], trainingScore: null };
+            const newData = { ...activeData, semesters: [...activeData.semesters, newSem] };
+            setSelectedUserOverview(newData);
+            saveAdminUserUpdate(newData); 
+        } else if (isTranscriptEditing) {
+            setDraftSemesters(prev => {
+                const source = prev || cloneSemesters(baseActiveData.semesters);
+                const newSem: Semester = { id: Date.now().toString(), name: getNextTranscriptSemesterName(source), subjects: [], trainingScore: null };
+                return [...source, newSem];
+            });
+        } else {
+            onAddSemester();
+        }
+    };
+
+    const ALL_SEMESTERS = useMemo(() => {
+        const options = [];
+        for (let y = 2020; y <= 2026; y++) {
+            options.push(`Học kỳ 1 Năm học ${y}-${y+1}`);
+            options.push(`Học kỳ 2 Năm học ${y}-${y+1}`);
+        }
+        return options;
+    }, []);
+
+    const handleCascadeUpdate = (targetIndex: number, newName: string) => {
+        const match = newName.match(/Học kỳ (1|2) Năm học (\d{4})-(\d{4})/);
+        if (!match) {
+            handleLocalUpdateSemester(targetIndex, { ...activeData.semesters[targetIndex], name: newName });
+            return;
+        }
+
+        const targetHk = parseInt(match[1]);
+        const targetYear = parseInt(match[2]);
+        const targetAbs = targetYear * 2 + (targetHk - 1);
+
+        const isFirstSpawn = activeData.semesters.length === 1 && activeData.semesters[0].name === '';
+        const targetLength = isFirstSpawn ? 8 : activeData.semesters.length;
+
+        const newSemesters = [...activeData.semesters];
+
+        for (let i = 0; i < targetLength; i++) {
+            const offset = i - targetIndex; 
+            const currentAbs = targetAbs + offset;
+            
+            const currentYear = Math.floor(currentAbs / 2);
+            const currentHk = (currentAbs % 2) + 1;
+
+            const seqName = `Học kỳ ${currentHk} Năm học ${currentYear}-${currentYear + 1}`;
+
+            if (newSemesters[i]) {
+                newSemesters[i] = { ...newSemesters[i], name: seqName };
+            } else {
+                newSemesters.push({
+                    id: Date.now().toString() + i,
+                    name: seqName,
+                    subjects: [],
+                    trainingScore: null
+                });
+            }
+        }
+
+        handleLocalSetSemesters(newSemesters);
+    };
+
+    const transcriptSemesters = useMemo(() => {
+        const cleanedSemesters = activeData.semesters.filter((semester) => {
+            const hasSemesterData = (semester.subjects || []).length > 0 || semester.trainingScore !== null;
+            return isValidTranscriptSemesterName(semester.name) || hasSemesterData;
+        });
+        if (cleanedSemesters.length === 0 && activeData.semesters.length > 0) {
+            return [{ ...activeData.semesters[0], name: DEFAULT_TRANSCRIPT_SEMESTER_NAME }];
+        }
+
+        const hasSelectedSemester = cleanedSemesters.some(semester => isValidTranscriptSemesterName(semester.name));
+        if (hasSelectedSemester) return cleanedSemesters;
+
+        let defaultApplied = false;
+        return cleanedSemesters.map(semester => {
+            if (defaultApplied || semester.name.trim()) return semester;
+            defaultApplied = true;
+            return { ...semester, name: DEFAULT_TRANSCRIPT_SEMESTER_NAME };
+        });
+    }, [activeData.semesters]);
+
+    const nonSummerSemesters = useMemo(
+        () => transcriptSemesters.filter(s => !/^Học kỳ Hè Năm học \d{4}-\d{4}$/.test(s.name)),
+        [transcriptSemesters]
+    );
+
+    const sortedSemesters = useMemo(() => {
+        const getWeight = (name: string) => {
+            if (!name) return 999999;
+            const match = name.match(/Học kỳ (1|2) Năm học (\d{4})-(\d{4})/);
+            if (!match) return 999998; 
+            const hk = parseInt(match[1]);
+            const year = parseInt(match[2]);
+            return year * 10 + hk;
+        };
+        return [...nonSummerSemesters].sort((a, b) => getWeight(a.name) - getWeight(b.name));
+    }, [nonSummerSemesters]);
+
+    const isInitialState = nonSummerSemesters.length > 0 && nonSummerSemesters.every((s, index) => {
+        const hasInitialDefaultName = index === 0 && s.name === DEFAULT_TRANSCRIPT_SEMESTER_NAME;
+        return (!s.name || hasInitialDefaultName) && (s.subjects || []).length === 0;
+    });
+    const semestersToRender = isInitialState ? [nonSummerSemesters[0]] : sortedSemesters;
+    const usedSemesterNames = transcriptSemesters.map(s => s.name);
+    const needsProfileSetup = isGuest && !activeData.hasOnboarded;
+
+    const validDataSemesters = transcriptSemesters.filter(s => isValidTranscriptSemesterName(s.name));
+
+    const stats = calculateCumulativeStats(validDataSemesters);
+    const yearlyStats = calculateYearlyStats(validDataSemesters);
+    const trendAnalysis = analyzeTrend(validDataSemesters);
+    const pdfExportYearOptions = useMemo(
+        () =>
+            yearlyStats
+                .map((year) => {
+                    const semesters = validDataSemesters.filter(
+                        (semester) => extractAcademicYearFromSemester(semester.name) === year.yearId
+                    );
+
+                    return {
+                        yearId: year.yearId,
+                        label: year.label,
+                        semesterCount: semesters.length,
+                        totalCredits: year.totalCredits,
+                        hasData: year.hasData
+                    };
+                })
+                .filter((year) => year.semesterCount > 0),
+        [yearlyStats, validDataSemesters]
+    );
+
+    const validSubjects = validDataSemesters.flatMap(s => s.subjects)
+        .filter(s => !s.isNonGPA)
+        .map(s => {
+            const avg = calculateSubjectAverage(s);
+            const { letter, scale4 } = avg !== null ? getGradeDetails(avg) : { letter: '?', scale4: 0 };
+            return { ...s, avg: avg || 0, letter, scale4, semName: s.name };
+        })
+        .filter((s): s is typeof s & { avg: number } => s.avg !== null)
+        .sort((a, b) => b.avg - a.avg);
+
+    const highestSubject = validSubjects.length > 0 ? validSubjects[0] : null;
+
+    const gradeDist = validSubjects.reduce((acc, curr) => {
+        const group = curr.letter.charAt(0);
+        acc[group] = (acc[group] || 0) + 1;
+        return acc;
+    }, {} as Record<string, number>);
+
+    const pieData = [
+        { name: 'Giỏi/Xuất sắc (A)', value: gradeDist['A'] || 0, color: '#10B981' }, 
+        { name: 'Khá (B)', value: gradeDist['B'] || 0, color: '#3B82F6' }, 
+        { name: 'Trung bình (C)', value: gradeDist['C'] || 0, color: '#F59E0B' }, 
+        { name: 'Yếu/Rớt (D, F)', value: (gradeDist['D'] || 0) + (gradeDist['F'] || 0), color: '#EF4444' }, 
+    ].filter(d => d.value > 0);
+
+    const trendData = validDataSemesters.map(sem => {
+        const semStats = calculateSemesterStats(sem.subjects);
+        let shortName = sem.name;
+        if (shortName.includes('Học kỳ')) {
+            const parts = shortName.split('-');
+            if (sem.name.includes('Năm học')) {
+                const yearPart = sem.name.match(/(\d{4})/);
+                const hkPart = sem.name.match(/Học kỳ (1|2)/);
+                if (yearPart && hkPart) shortName = `HK${hkPart[1]}/${yearPart[1].slice(2)}`;
+            } else {
+                shortName = sem.name.replace('Năm ', 'N').replace(' - Học kỳ ', '.HK');
+            }
+        }
+        return {
+            name: shortName,
+            gpa4: semStats.hasData ? semStats.gpa4 : null,
+            gpa10: semStats.hasData ? semStats.gpa10 : null,
+        };
+    }).filter(item => item.gpa4 !== null);
+
+    const allSubjects = validDataSemesters.flatMap(s => s.subjects);
+    
+    const failedSubjectsList = allSubjects.filter(s => {
+        const avg = calculateSubjectAverage(s);
+        return getSubjectStatus(avg) === GradeStatus.FAIL && !s.isNonGPA;
+    });
+    
+    const failedCount = failedSubjectsList.length;
+    const totalCreditsRequired = resolveTotalCreditsRequired({
+        programName: activeData.programName, cohort: activeData.cohort,
+        specializationName: activeData.specializationName, storedCredits: activeData.totalCreditsRequired,
+    });
+
+    const handleOpenPdfExportModal = () => {
+        playClick();
+
+        if (validDataSemesters.length === 0) {
+            alert('Chưa có dữ liệu học kỳ hợp lệ để in PDF.');
+            return;
+        }
+
+        setShowPdfExportModal(true);
+    };
+
+    const handleExportFullPdf = async () => {
+        playClick();
+        setIsExportingPdf(true);
+
+        try {
+            const { exportTranscriptToPdf } = await import('../utils/pdfExport');
+            await exportTranscriptToPdf(activeData, {
+                scope: 'full',
+                semesters: validDataSemesters
+            });
+            setShowPdfExportModal(false);
+        } finally {
+            setIsExportingPdf(false);
+        }
+    };
+
+    const handleExportFullExcel = async () => {
+        playClick();
+        setIsExportingPdf(true);
+
+        try {
+            const { exportTranscriptToExcel } = await import('../utils/excelExport');
+            await exportTranscriptToExcel(activeData, {
+                scope: 'full',
+                semesters: validDataSemesters
+            });
+            setShowPdfExportModal(false);
+        } finally {
+            setIsExportingPdf(false);
+        }
+    };
+
+    const handleExportYearPdf = async (yearId: string) => {
+        playClick();
+
+        const selectedYear = pdfExportYearOptions.find((year) => year.yearId === yearId);
+        if (!selectedYear) return;
+
+        const yearSemesters = validDataSemesters.filter(
+            (semester) => extractAcademicYearFromSemester(semester.name) === yearId
+        );
+
+        setIsExportingPdf(true);
+
+        try {
+            const { exportTranscriptToPdf } = await import('../utils/pdfExport');
+            await exportTranscriptToPdf(activeData, {
+                scope: 'year',
+                semesters: yearSemesters,
+                academicYearLabel: selectedYear.label
+            });
+            setShowPdfExportModal(false);
+        } finally {
+            setIsExportingPdf(false);
+        }
+    };
+
+    const handleExportYearExcel = async (yearId: string) => {
+        playClick();
+
+        const selectedYear = pdfExportYearOptions.find((year) => year.yearId === yearId);
+        if (!selectedYear) return;
+
+        const yearSemesters = validDataSemesters.filter(
+            (semester) => extractAcademicYearFromSemester(semester.name) === yearId
+        );
+
+        setIsExportingPdf(true);
+
+        try {
+            const { exportTranscriptToExcel } = await import('../utils/excelExport');
+            await exportTranscriptToExcel(activeData, {
+                scope: 'year',
+                semesters: yearSemesters,
+                academicYearLabel: selectedYear.label
+            });
+            setShowPdfExportModal(false);
+        } finally {
+            setIsExportingPdf(false);
+        }
+    };
+    
+    const requiredAnalysis = calculateRequiredGPA(
+        stats.rawGPA4, 
+        stats.passedCredits,
+        totalCreditsRequired,
+        activeData.targetGPA,
+        stats.totalCredits
+    );
+
+    let difficultyColor = "text-[#003375] bg-blue-50 border-blue-200";
+    let difficultyText = "Tốt";
+    let scoreClass = "text-[#003375]";
+
+    if (requiredAnalysis?.isTargetAchieved) {
+        difficultyColor = "text-emerald-700 bg-emerald-50 border-emerald-200";
+        difficultyText = "Đã đạt mục tiêu";
+        scoreClass = "text-emerald-600";
+    } else if (requiredAnalysis && requiredAnalysis.isPossible) {
+        const req = requiredAnalysis.requiredGPA;
+        if (req > 3.6) {
+            difficultyColor = "text-[#990000] bg-red-50 border-red-200";
+            difficultyText = "Thử thách";
+            scoreClass = "text-[#990000]";
+        } else if (req > 3.2) {
+            difficultyColor = "text-orange-700 bg-orange-50 border-orange-200";
+            difficultyText = "Cần nỗ lực";
+            scoreClass = "text-orange-600";
+        } else if (req > 2.5) {
+            difficultyColor = "text-[#003375] bg-blue-50 border-blue-200";
+            difficultyText = "Khả thi";
+            scoreClass = "text-[#003375]";
+        } else {
+            difficultyColor = "text-emerald-700 bg-emerald-50 border-emerald-200";
+            difficultyText = "Trong tầm tay";
+            scoreClass = "text-emerald-600";
+        }
+    }
+
+    if (loading) {
+        return (
+            <div className="w-full min-h-[60vh] flex flex-col items-center justify-center">
+                <Loader2 className="animate-spin text-[#0052cc] mb-3" size={32} />
+                <span className="ui-muted text-gray-400 text-sm font-medium">Đang tải không gian làm việc...</span>
+            </div>
+        );
+    }
+
+ return (
+    <div className={`w-full ${showAdminPanel ? '' : 'pb-10'}`}>
+        {showSemesterLookback && (
+            <React.Suspense fallback={null}>
+                <SemesterLookbackDialog
+                    data={activeData}
+                    onClose={() => setShowSemesterLookback(false)}
+                />
+            </React.Suspense>
+        )}
+        {showAdminExcelModal && (
+            <React.Suspense fallback={null}>
+                <AdminStudentExcelExportModal
+                    isOpen
+                    onClose={() => setShowAdminExcelModal(false)}
+                />
+            </React.Suspense>
+        )}
+
+        {showAdminPanel ? (
+            <AdminStudentManagement
+                isAdmin={isAdmin}
+                onExport={() => setShowAdminExcelModal(true)}
+            />
+        ) : false ? (
+            <div className="w-full space-y-3 sm:space-y-4 animate-fadeIn">
+                {/* 1. HEADER & NÚT THAO TÁC */}
+                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+                    <div>
+                        <h1 className="ui-page-title text-2xl sm:text-[28px] font-black text-[#003375]">
+                            Quản lý Sinh viên
+                        </h1>
+                        <p className="ui-secondary text-[11px] sm:text-xs text-gray-500 mt-1">Xem và theo dõi tiến độ học tập toàn trường</p>
+                    </div>
+                    
+                    <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto no-scrollbar pb-1 md:pb-0">
+                        <button onClick={() => { playClick(); setShowAdminExcelModal(true); }} className="ui-action shrink-0 px-3 py-1.5 bg-white text-gray-600 text-xs font-semibold border border-gray-300 hover:bg-gray-50 rounded-lg flex items-center gap-1.5 transition-colors">
+                            <Download size={14} /> <span className="hidden sm:inline">In danh sách</span><span className="sm:hidden">In</span>
+                        </button>
+                        <button onClick={() => { playClick(); setSelectedUserOverview(null); setSelectedAdminUserId(null); setAdminMode('detail'); window.history.pushState(null, '', '/dashboard'); }} className="ui-action shrink-0 px-3 py-1.5 bg-[#0052cc] border border-transparent text-white text-xs font-bold rounded-lg hover:bg-[#003d99] flex items-center gap-1.5 transition-colors">
+                            <User size={14} /> Hồ sơ của tôi
+                        </button>
+                        <button onClick={() => { playClick(); fetchAdminData(adminSearchQuery, { force: true }); }} disabled={loadingAdmin || !hasAdminSearchQuery} className="ui-action shrink-0 p-1.5 border border-gray-300 text-gray-500 hover:text-[#0052cc] hover:bg-blue-50 rounded-lg transition-colors bg-white disabled:opacity-50" title="Làm mới">
+                            <RefreshCw size={16} className={loadingAdmin ? "animate-spin" : ""} />
+                        </button>
+                    </div>
+                </div>
+
+                {/* 2. BỘ LỌC VÀ TÌM KIẾM (SCROLL NGANG TRÊN MOBILE) */}
+                <div className="flex flex-col md:flex-row gap-2 bg-white p-2 rounded-xl border border-gray-300">
+                    <div className="relative w-full md:w-64 shrink-0">
+                        <Search className="ui-muted absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
+                        <input 
+                            type="text" placeholder="Nhập ít nhất 2 ký tự để tìm..." value={adminSearch} onChange={e => setAdminSearch(e.target.value)}
+                            className="ui-input w-full pl-8 pr-3 py-1.5 border border-gray-300 bg-gray-50 focus:bg-white rounded-lg focus:border-[#003375] focus:ring-1 focus:ring-[#003375] outline-none text-xs text-gray-700 transition-all hover:border-gray-400"
+                        />
+                    </div>
+                    
+                    <div className="hidden md:block w-px h-6 bg-gray-300 my-auto shrink-0"></div>
+
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar w-full pb-0.5 md:pb-0">
+                        <div className="relative shrink-0">
+                            <select value={adminSort} onChange={(e) => setAdminSort(e.target.value)} className="ui-input appearance-none bg-gray-50 border border-gray-300 rounded-lg py-1.5 pl-2.5 pr-7 text-xs text-gray-700 font-medium outline-none cursor-pointer hover:border-[#003375] w-[140px] truncate">
+                                <option value="updated_desc">Mới cập nhật</option>
+                                <option value="updated_asc">Cũ cập nhật</option>
+                                <option value="created_desc">Tạo mới nhất</option>
+                                <option value="created_asc">Tạo cũ nhất</option>
+                            </select>
+                            <ChevronDown className="ui-muted absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 w-3 h-3 pointer-events-none" />
+                        </div>
+
+                        <div className="relative shrink-0">
+                            <select value={adminFilterMajor} onChange={(e) => setAdminFilterMajor(e.target.value)} className="ui-input appearance-none bg-gray-50 border border-gray-300 rounded-lg py-1.5 pl-2.5 pr-7 text-xs text-gray-700 font-medium outline-none cursor-pointer hover:border-[#003375] w-[130px] truncate">
+                                <option value="all">Tất cả Ngành</option>
+                                {adminMajors.map(m => <option key={m} value={m}>{m}</option>)}
+                            </select>
+                            <ChevronDown className="ui-muted absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 w-3 h-3 pointer-events-none" />
+                        </div>
+
+                    </div>
+                </div>
+
+                {/* 4. BẢNG DỮ LIỆU */}
+                <div className="bg-white border border-gray-300 rounded-xl overflow-hidden">
+                    <div className="overflow-x-auto custom-scrollbar max-h-[65vh]">
+                        <table className="w-full text-left relative min-w-[520px]">
+                            <thead className="ui-meta bg-gray-50 border-b border-gray-300 sticky top-0 z-10 text-[10px] sm:text-[11px] text-gray-500 font-bold uppercase tracking-wider">
+                                <tr>
+                                    <th className="ui-meta px-3 sm:px-4 py-2 sm:py-3 cursor-pointer hover:bg-gray-100 transition-colors select-none" onClick={() => handleSortClick('mssv')}>
+                                        <div className="flex items-center gap-1">MSSV {adminSort.startsWith('mssv') ? (adminSort.endsWith('desc') ? <ArrowDown size={12} className="text-[#0052cc]"/> : <ArrowUp size={12} className="text-[#0052cc]"/>) : <ArrowUpDown size={12} className="ui-muted text-gray-400"/>}</div>
+                                    </th>
+                                    <th className="ui-meta px-3 sm:px-4 py-2 sm:py-3 cursor-pointer hover:bg-gray-100 transition-colors select-none" onClick={() => handleSortClick('name')}>
+                                        <div className="flex items-center gap-1">HỌ VÀ TÊN {adminSort.startsWith('name') ? (adminSort.endsWith('desc') ? <ArrowDown size={12} className="text-[#0052cc]"/> : <ArrowUp size={12} className="text-[#0052cc]"/>) : <ArrowUpDown size={12} className="ui-muted text-gray-400"/>}</div>
+                                    </th>
+                                    <th className="ui-meta px-3 sm:px-4 py-2 sm:py-3 cursor-pointer hover:bg-gray-100 transition-colors select-none" onClick={() => handleSortClick('cohort')}>
+                                        <div className="flex items-center gap-1">CHUYÊN NGÀNH {adminSort.startsWith('cohort') ? (adminSort.endsWith('desc') ? <ArrowDown size={12} className="text-[#0052cc]"/> : <ArrowUp size={12} className="text-[#0052cc]"/>) : <ArrowUpDown size={12} className="ui-muted text-gray-400"/>}</div>
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-200">
+                                {loadingAdmin && adminUsers.length === 0 ? (
+                                    <tr><td colSpan={3} className="py-10 text-center"><Loader2 className="animate-spin text-[#0052cc] mx-auto mb-2" size={24}/> <span className="ui-meta text-xs text-gray-500">Đang tìm sinh viên...</span></td></tr>
+                                ) : !hasAdminSearchQuery ? (
+                                    <tr><td colSpan={3} className="ui-meta py-10 text-center text-xs text-gray-500">Nhập MSSV hoặc tên sinh viên để tải danh sách phù hợp.</td></tr>
+                                ) : (() => {
+                                    const paginatedUsers = processedAdminUsers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+                                    return paginatedUsers.length > 0 ? (
+                                        paginatedUsers.map(user => {
+                                            const fullName = user.full_name || user.data?.studentName || 'Chưa cập nhật';
+                                            const avatar = getAvatarProps(fullName);
+                                            const majorLabel = user.data?.specializationName || user.data?.majorName || '-';
+                                            
+                                            return (
+                                                <tr key={user.id} onClick={() => handleOpenAdminUserDetail(user)} className="hover:bg-blue-50/50 cursor-pointer transition-colors group bg-white">
+                                                    <td className="ui-meta px-3 sm:px-4 py-2.5 sm:py-3 font-bold text-[#0052cc] text-[11px] sm:text-xs border-r border-gray-100">{user.student_code || '-'}</td>
+                                                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 border-r border-gray-100">
+                                                        <div className="flex items-center gap-2">
+                                                            <div className={`ui-meta w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center font-bold text-[9px] sm:text-[10px] shrink-0 border border-gray-200 ${avatar.colorClass}`}>
+                                                                {avatar.initial}
+                                                            </div>
+                                                            <span className="ui-meta font-semibold text-gray-800 text-xs group-hover:text-[#0052cc] transition-colors line-clamp-1">{fullName}</span>
+                                                        </div>
+                                                    </td>
+                                                    <td className="ui-meta px-3 sm:px-4 py-2.5 sm:py-3 text-gray-600 text-[10px] sm:text-xs">{majorLabel}</td>
+                                                </tr>
+                                            )
+                                        })
+                                    ) : (
+                                        <tr><td colSpan={3} className="ui-meta py-8 text-center text-xs text-gray-500">Không tìm thấy sinh viên nào phù hợp</td></tr>
+                                    )
+                                })()}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {/* PHÂN TRANG (GỌN TRÊN MOBILE, FULL TRÊN DESKTOP) */}
+                    {!loadingAdmin && processedAdminUsers.length > 0 && (() => {
+                        const totalPages = Math.ceil(processedAdminUsers.length / itemsPerPage) || 1;
+                        return (
+                            <div className="flex items-center justify-between px-3 sm:px-4 py-2.5 sm:py-3 bg-gray-50 border-t border-gray-300">
+                                <span className="ui-meta text-[10px] sm:text-[11px] text-gray-500 font-medium">
+                                    <span className="hidden sm:inline">Đang xem</span> <span className="font-bold text-gray-800">{processedAdminUsers.length > 0 ? (currentPage - 1) * itemsPerPage + 1 : 0}</span>-<span className="font-bold text-gray-800">{Math.min(currentPage * itemsPerPage, processedAdminUsers.length)}</span> / <span className="font-bold text-[#0052cc]">{processedAdminUsers.length}</span> SV
+                                </span>
+                                <div className="flex items-center gap-1 sm:gap-2">
+                                    <button onClick={() => { playClick(); setCurrentPage(p => { const newP = Math.max(1, p - 1); setPageInput(newP.toString()); return newP; }); }} disabled={currentPage === 1} className="ui-action px-2 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-bold text-gray-600 bg-white border border-gray-300 rounded hover:bg-gray-100 disabled:opacity-50 transition-colors">
+                                        <span className="hidden sm:inline">Trước</span>
+                                        <ChevronLeft size={14} className="sm:hidden" />
+                                    </button>
+                                    
+                                    <div className="ui-meta flex items-center gap-1 sm:gap-1.5 bg-white px-1.5 sm:px-2 py-1 rounded border border-gray-300 text-[10px] sm:text-xs font-bold text-gray-600">
+                                        <input 
+                                            type="number" min={1} max={totalPages} value={pageInput}
+                                            onChange={(e) => setPageInput(e.target.value)}
+                                            onBlur={(e) => {
+                                                let newPage = parseInt(e.target.value);
+                                                if (isNaN(newPage) || newPage < 1) newPage = 1;
+                                                if (newPage > totalPages) newPage = totalPages;
+                                                setCurrentPage(newPage); setPageInput(newPage.toString());
+                                            }}
+                                            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                                            className="ui-input w-6 sm:w-8 text-center bg-transparent border-none text-[#0052cc] outline-none focus:ring-0 p-0 m-0 appearance-textfield"
+                                        />
+                                        <span>/ {totalPages}</span>
+                                    </div>
+
+                                    <button onClick={() => { playClick(); setCurrentPage(p => { const newP = Math.min(totalPages, p + 1); setPageInput(newP.toString()); return newP; }); }} disabled={currentPage === totalPages || processedAdminUsers.length === 0} className="ui-action px-2 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-bold text-gray-600 bg-white border border-gray-300 rounded hover:bg-gray-100 disabled:opacity-50 transition-colors">
+                                        <span className="hidden sm:inline">Sau</span>
+                                        <ChevronRight size={14} className="sm:hidden" />
+                                    </button>
+                                </div>
+                            </div>
+                        );
+                    })()}
+                </div>
+            </div>
+        ) : (
+            <div className="w-full space-y-2 sm:space-y-4 pt-1 animate-fadeIn">
+                <div className="relative md:sticky top-0 z-40 bg-[#F8FAFC] pt-2 pb-1 sm:pb-4 -mt-2 mb-1 sm:mb-4 border-b border-transparent md:border-gray-300">                
+                    
+                    {(isAdmin || isAuditor) && (
+                        <button 
+                            onClick={() => { playClick(); setSelectedUserOverview(null); setSelectedAdminUserId(null); setAdminMode('list'); window.history.pushState(null, '', '/admin/students'); }}
+                            className="ui-action mb-3 flex items-center gap-1 text-sm font-bold text-gray-500 hover:text-[#003375] transition-all w-fit px-3 py-1.5 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 active:scale-95"
+                        >
+                            <ChevronLeft size={16} /> Quay lại danh sách
+                        </button>
+                    )}
+                    
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0">
+                            <h1 className="ui-page-title text-2xl sm:text-[28px] font-black text-[#003375] mb-1 sm:mb-2">
+                                Tổng quan học tập {selectedUserOverview && <span className="ui-muted ui-meta text-[10px] sm:text-xs text-gray-400 font-medium ml-2 uppercase tracking-wide border border-gray-300 bg-white px-2 py-0.5 rounded-md align-middle">(Chế độ xem)</span>}
+                            </h1>
+
+                            <div className="dashboard-profile-status ui-meta text-[12px] sm:text-[13px] text-gray-500 font-medium mb-1 sm:mb-3">
+                                {needsProfileSetup ? <span>Chế độ xem trước • Chưa thiết lập hồ sơ sinh viên</span> : <span>{[activeData.studentName, activeData.programName, activeData.cohort, activeData.specializationName].filter(Boolean).join(' • ') || 'Chưa thiết lập hồ sơ sinh viên'}</span>}
+                                {needsProfileSetup && <Link to="/login" className="ui-action inline-flex items-center" onClick={playClick}>Thiết lập ngay →</Link>}
+                            </div>
+                        </div>
+
+                        {!isGuest && !selectedUserOverview && (
+                            <button
+                                onClick={() => { playClick(); setShowSemesterLookback(true); }}
+                                className="ui-action shrink-0 rounded-lg border border-blue-200 bg-white px-3 py-2 text-left transition-all duration-150 hover:border-[#003375] hover:bg-blue-50 hover:shadow-sm active:scale-[0.98] motion-reduce:transition-none"
+                            >
+                                <div className="flex items-center gap-2">
+                                    <p className="ui-secondary text-xs font-black uppercase tracking-wide text-[#003375]">Nhìn lại kỳ học vừa qua</p>
+                                    <Sparkles className="text-yellow-500" size={17} />
+                                </div>
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                <div className="dashboard-overview-kpis grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    <div data-dashboard-kpi className="bg-white p-3 sm:p-4 rounded-xl border border-gray-300 hover:border-blue-400 transition-colors flex flex-col justify-between">
+                        <div className="dashboard-kpi-heading mb-1">
+                            <span className="ui-meta text-[11px] sm:text-xs font-bold text-gray-600">Tổng GPA tích lũy</span>
+                        </div>
+                        <div className="flex items-baseline gap-1 mt-1">
+                            <span className="text-2xl sm:text-[28px] font-extrabold text-gray-900 leading-none">{stats.gpa4.toFixed(2)}</span>
+                            <span className="ui-muted ui-meta text-[10px] sm:text-sm font-bold text-gray-400">/ 4.0</span>
+                        </div>
+                        <div className="ui-meta text-[10px] sm:text-[11px] text-gray-500 mt-1.5 sm:mt-2 flex items-center gap-1">
+                            <span className="truncate">Hệ 10: <span className="font-bold text-gray-700">{stats.gpa10.toFixed(2)}</span></span>
+                        </div>
+                    </div>
+
+                    <div data-dashboard-kpi className="bg-white p-3 sm:p-4 rounded-xl border border-gray-300 hover:border-blue-400 transition-colors flex flex-col justify-between">
+                        <div className="dashboard-kpi-heading mb-1">
+                            <span className="ui-meta text-[11px] sm:text-xs font-bold text-gray-600">Tín chỉ tích lũy</span>
+                        </div>
+                        <div className="flex items-baseline gap-1 mt-1">
+                            <span className="text-2xl sm:text-[28px] font-extrabold text-gray-900 leading-none">{stats.passedCredits}</span>
+                            <span className="ui-meta text-[10px] sm:text-[13px] font-bold text-gray-500">/ {totalCreditsRequired} TC</span>
+                        </div>
+                        <DashboardCreditProgress earned={stats.passedCredits} required={totalCreditsRequired} />
+                    </div>
+
+                    <div data-dashboard-kpi className="bg-white p-3 sm:p-4 rounded-xl border border-gray-300 hover:border-blue-400 transition-colors flex flex-col justify-between cursor-pointer relative overflow-hidden" onClick={() => { playClick(); setShowRankingModal(true); }}>
+                        <div className="dashboard-kpi-heading mb-1">
+                            <span className="ui-meta text-[11px] sm:text-xs font-bold text-gray-600">Top môn điểm cao</span>
+                            {needsProfileSetup && <DashboardLoginLink />}
+                        </div>
+
+                        <div data-dashboard-obscured={needsProfileSetup ? 'true' : undefined} className="relative flex-1 flex flex-col justify-center">
+
+                            {highestSubject ? (
+                                <div className="mt-1">
+                                    <span className="ui-readable ui-card-title text-[11px] sm:text-sm font-bold text-[#003375] line-clamp-1 leading-tight">{highestSubject.name}</span>
+                                    <div className="mt-1 sm:mt-2 flex items-center gap-1.5 sm:gap-2">
+                                        <span className="text-sm sm:text-[15px] font-extrabold text-gray-900 leading-none">{highestSubject.avg.toFixed(1)}</span>
+                                        <span className="ui-meta text-[9px] sm:text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 whitespace-nowrap">Điểm {highestSubject.letter}</span>
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="ui-muted ui-secondary text-[10px] sm:text-xs text-gray-400 italic mt-1.5 sm:mt-2">Chưa có dữ liệu</p>
+                            )}
+                        </div>
+                    </div>
+
+                    {FEATURE_FORECAST_TOOLS && (
+                    <div data-dashboard-kpi className="z-20 bg-white p-3 sm:p-4 rounded-xl border border-gray-300 flex flex-col relative overflow-visible">
+                        <div className="dashboard-kpi-heading mb-1">
+                            <span className="ui-meta text-[11px] sm:text-xs font-bold text-gray-600">Dự báo mục tiêu</span>
+                            {needsProfileSetup && <DashboardLoginLink />}
+                        </div>
+
+                        <div data-dashboard-obscured={needsProfileSetup ? 'true' : undefined} className="relative flex-1 flex flex-col justify-center">
+
+                            <div className="ui-meta flex flex-col gap-1 sm:gap-1 text-[9px] sm:text-[11px] text-gray-600 mt-1">
+                                <div className="ui-gpa-goal-row flex justify-between items-center">
+                                    <span className="ui-secondary ui-readable">Mục tiêu:</span>
+                                    <TargetGpaTipInput
+                                        value={activeData.targetGPA}
+                                        onChange={handleLocalTargetChange}
+                                    />
+                                </div>
+                                <div className="ui-gpa-goal-row flex justify-between items-center">
+                                    <span className="ui-secondary ui-readable">Hiện tại:</span>
+                                    <span className="font-bold text-gray-900">{(Math.floor(stats.rawGPA4 * 100) / 100).toFixed(2)}</span>
+                                </div>
+                                <div className="ui-gpa-goal-row flex justify-between items-center">
+                                    <span className="ui-secondary ui-readable">Trung bình một tín:</span>
+                                    {requiredAnalysis?.isTargetAchieved ? (
+                                        <span className="font-bold text-emerald-600">Đã đạt</span>
+                                    ) : requiredAnalysis && requiredAnalysis.isPossible ? (
+                                        <span className={`font-bold border-b border-transparent ${scoreClass}`}>{Math.max(0, requiredAnalysis.requiredGPA).toFixed(2)}</span>
+                                    ) : (
+                                        <span className="font-bold text-[#990000]">Không thể</span>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    )}
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+                    <div className="lg:col-span-2 flex flex-col gap-3 sm:gap-4">
+                        <div className="bg-white p-3 sm:p-5 rounded-xl border border-gray-300 flex flex-col">
+                            <div className="flex flex-wrap gap-2 justify-between items-center mb-2 sm:mb-6">
+                                <h3 className="ui-card-title text-[12px] sm:text-[15px] font-bold text-gray-900 tracking-tight">Xu hướng học tập</h3>
+                                {needsProfileSetup && <DashboardLoginLink />}
+                                <div className="ui-meta flex items-center gap-2 sm:gap-3 text-[9px] sm:text-[11px] font-bold text-gray-600">
+                                    <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#003375]"></span>Hệ 4</span>
+                                    <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#990000]"></span>Hệ 10</span>
+                                </div>
+                            </div>
+
+                            <div data-dashboard-obscured={needsProfileSetup ? 'true' : undefined} className="w-full relative h-[180px] sm:h-[240px]">
+
+
+                                {trendData.length > 0 ? (
+                                    <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
+                                        <LineChart data={trendData} margin={{ top: 5, right: 10, bottom: 0, left: 0 }}>
+                                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+                                            <XAxis dataKey="name" tick={{ fontSize: 9, fill: '#6B7280', fontWeight: 500 }} axisLine={false} tickLine={false} dy={10} />
+                                            <YAxis domain={[0, 10]} tickCount={6} tick={{ fontSize: 9, fill: '#6B7280', fontWeight: 500 }} axisLine={false} tickLine={false} />
+                                            <RechartsTooltip contentStyle={{ borderRadius: '8px', border: '1px solid #E5E7EB', fontSize: '11px', padding: '6px 10px' }} cursor={{ stroke: '#9CA3AF', strokeWidth: 1, strokeDasharray: '4 4' }} />
+                                            <Line type="monotone" dataKey="gpa4" name="Hệ 4" stroke="#003375" strokeWidth={2} dot={{ r: 3, fill: '#fff', stroke: '#003375', strokeWidth: 2 }} activeDot={{ r: 5, fill: '#003375', stroke: '#fff', strokeWidth: 2 }} />
+                                            <Line type="monotone" dataKey="gpa10" name="Hệ 10" stroke="#990000" strokeWidth={2} dot={{ r: 3, fill: '#fff', stroke: '#990000', strokeWidth: 2 }} activeDot={{ r: 5, fill: '#990000', stroke: '#fff', strokeWidth: 2 }} />
+                                        </LineChart>
+                                    </ResponsiveContainer>
+                                ) : (
+                                    <div className="ui-muted ui-meta absolute inset-0 flex items-center justify-center text-gray-400 text-xs">Chưa có dữ liệu học kỳ</div>
+                                )}
+                            </div>
+                        </div>
+
+                        <div data-dashboard-assessment className="dashboard-overview-card bg-white p-3 sm:p-4 rounded-xl border border-gray-300">
+                            <div className="dashboard-overview-assessment-heading">
+                                <h3 className="ui-card-title text-xs sm:text-sm font-bold text-gray-900">Đánh giá hệ thống</h3>
+                                {failedCount > 0 ? (
+                                    <button onClick={() => { playClick(); setShowFailedModal(true); }} className="ui-action flex items-center gap-2 px-3 py-2 bg-red-50 text-[#990000] border border-red-300 rounded-lg text-[11px] sm:text-xs font-bold hover:bg-red-100 transition-colors">
+                                        Tồn đọng {failedCount} môn nợ <ChevronRight size={14} />
+                                    </button>
+                                ) : <span className="dashboard-debt-status ui-meta">✓ Không nợ môn</span>}
+                            </div>
+                            <p className="ui-secondary text-[10px] sm:text-xs text-gray-500 font-medium leading-snug mt-1">{trendAnalysis}</p>
+                        </div>
+                    </div>
+
+                    <div className="lg:col-span-2 flex flex-col gap-4 min-h-0">
+                        <div className="dashboard-overview-secondary shrink-0">
+                            <div className="bg-white p-3 sm:p-4 rounded-xl border border-gray-300 flex flex-col relative overflow-hidden">
+                                <div className="dashboard-kpi-heading mb-2"><h3 className="ui-card-title text-[11px] sm:text-sm font-bold text-gray-900 tracking-tight">Phân bố điểm</h3>
+                                    {needsProfileSetup && <DashboardLoginLink />}
+                                </div>
+
+                                <div data-dashboard-obscured={needsProfileSetup ? 'true' : undefined} className="w-full relative flex flex-col justify-center shrink-0 min-h-[130px]">
+
+                                    {pieData.length > 0 ? (
+                                        <ResponsiveContainer width="100%" height={130} initialDimension={{ width: 1, height: 1 }}>
+                                            <PieChart>
+                                                <Pie data={pieData} cx="50%" cy="50%" innerRadius="55%" outerRadius="90%" paddingAngle={2} dataKey="value" stroke="none">
+                                                    {pieData.map((entry, index) => (
+                                                        <Cell key={`cell-${index}`} fill={entry.color} />
+                                                    ))}
+                                                </Pie>
+                                                <RechartsTooltip contentStyle={{ borderRadius: '8px', fontSize: '11px', border: '1px solid #E5E7EB', padding: '4px 8px' }} itemStyle={{ padding: 0 }} />
+                                            </PieChart>
+                                        </ResponsiveContainer>
+                                    ) : (
+                                        <div className="ui-muted ui-meta absolute inset-0 flex items-center justify-center text-gray-400 text-[10px] sm:text-xs">Chưa có dữ liệu</div>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="bg-white p-3 sm:p-4 rounded-xl border border-gray-300 flex flex-col relative overflow-hidden">
+                                <div className="flex flex-wrap gap-2 justify-between items-center mb-2 sm:mb-3">
+                                    <h3 className="ui-card-title text-[11px] sm:text-sm font-bold text-gray-900">Tổng kết năm</h3>
+                                    {needsProfileSetup && <DashboardLoginLink />}
+                                    {yearlyStats.length > 3 && (
+                                        <button onClick={() => { playClick(); setShowYearlyModal(true); }} className="ui-action text-[9px] sm:text-[10px] font-bold text-[#003375] hover:underline shrink-0 ml-1">Chi tiết</button>
+                                    )}
+                                </div>
+
+                                <div data-dashboard-obscured={needsProfileSetup ? 'true' : undefined} className="dashboard-year-summary space-y-1 relative">
+
+                                    <div className="ui-muted ui-meta grid grid-cols-6 text-[8px] sm:text-[9px] font-bold text-gray-400 uppercase tracking-wide border-b border-gray-300 pb-1 sm:pb-1.5 mb-1 sm:mb-1.5">
+                                        <span className="col-span-2">Năm</span>
+                                        <span className="text-center">TC</span>
+                                        <span className="text-right">GPA(4)</span>
+                                        <span className="text-right">GPA(10)</span>
+                                        <span className="text-right">ĐRL</span>
+                                    </div>
+                                    {yearlyStats.slice(0, 4).map((year) => (
+                                        <div key={year.yearId} className="ui-meta grid grid-cols-6 gap-0.5 text-[9px] sm:text-[11px] items-center py-0.5 hover:bg-gray-50 rounded px-0.5 sm:px-1 transition-colors">
+                                            <span className="col-span-2 min-w-0 pr-1" title={year.label}>
+                                                <span className="block truncate font-medium text-gray-700">{year.label.replace('Năm học ', 'NH ')}</span>
+                                                <span className={`ui-meta block truncate text-[8px] sm:text-[9px] font-bold ${
+                                                    year.combinedClassification ? 'text-emerald-700' : 'text-gray-400'
+                                                }`}>
+                                                    {year.combinedClassification || 'Chưa đủ ĐRL'}
+                                                </span>
+                                            </span>
+                                            <span className="text-center text-gray-500">{year.hasData ? year.totalCredits : '-'}</span>
+                                            <span className="text-right font-extrabold text-[#003375]">{year.hasData ? formatGpaWithoutRounding(year.rawGPA4) : '-'}</span>
+                                            <span className="text-right font-extrabold text-[#990000]">{year.hasData ? formatGpaWithoutRounding(year.rawGPA10) : '-'}</span>
+                                            <span className="text-right font-extrabold text-amber-700">{formatTrainingScore(year.averageTrainingScore)}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                        </div>
+
+                        <div className="bg-white rounded-xl border border-gray-300 flex flex-col overflow-hidden flex-1 min-h-[300px] lg:min-h-0 relative">
+                            <div className="absolute inset-0 overflow-y-auto custom-scrollbar">
+                                <SchoolAnnouncements />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="pt-2">
+<TranscriptToolbar
+                        hasSubjects={baseActiveData.semesters.some(semester => semester.subjects.length > 0)}
+                        editable={!selectedUserOverview}
+                        editing={isTranscriptEditing}
+                        saving={isSavingTranscript}
+                        importing={isImporting}
+                        primaryRef={editTranscriptButtonRef}
+                        onEdit={handleStartTranscriptEdit}
+                        onSave={handleSaveTranscriptEdit}
+                        onCancel={handleCancelTranscriptEdit}
+                        onImport={handleImportTranscriptPdf}
+                        onPrint={handleOpenPdfExportModal}
+                        onReport={() => { playClick(); setShowReportModal(true); }}
+                    />
+                    <input
+                        type="file" accept=".pdf" ref={fileInputRef} className="hidden"
+                        onChange={(event) => onFileUpload(event, handleImportedTranscriptSemesters)}
+                    />
+                    {transcriptSaveError && isTranscriptEditing && (
+                        <div className="transcript-save-error" role="alert">
+                            <span>{transcriptSaveError}</span>
+                            <button type="button" onClick={handleSaveTranscriptEdit} disabled={isSavingTranscript}>
+                                {isSavingTranscript ? 'Đang lưu…' : 'Thử lại'}
+                            </button>
+                        </div>
+                    )}
+
+                    <div className="space-y-4">
+                        {semestersToRender.map((sem) => {
+                            const originalIndex = activeData.semesters.findIndex(s => s.id === sem.id);
+
+                            return (
+                                <SemesterTable
+                                    key={sem.id}
+                                    semester={sem}
+                                    index={originalIndex}
+                                    onUpdateSemester={(updated) => handleLocalUpdateSemester(originalIndex, updated)}
+                                    onRemoveSemester={() => handleLocalRemoveSemester(originalIndex)}
+                                    allSemesterOptions={ALL_SEMESTERS}
+                                    usedSemesterNames={usedSemesterNames}
+                                    onCascadeUpdate={(newName) => handleCascadeUpdate(originalIndex, newName)}
+                                    isReadOnly={isViewingAsAuditor || (!selectedUserOverview && !isTranscriptEditing)}
+                                    onReadOnlyEditAttempt={!selectedUserOverview && !isViewingAsAuditor ? handleReadOnlyTranscriptEditAttempt : undefined}
+                                    rankContext={{
+                                        classCode: (activeData as any).className || (activeData as any).class_name || (activeData as any).classCode || (activeData as any).class_code || null,
+                                        major: activeData.majorName || (activeData as any).major || null,
+                                        currentSemesterId: normalizeSemesterId(sem.name)
+                                    }}
+                                />
+                            )
+                        })}
+
+                        {activeData.semesters.length === 0 && (
+                            <div className="text-center py-16 bg-white rounded-xl border border-dashed border-gray-300">
+                                <p className="ui-secondary text-gray-500 mb-4 text-sm font-medium">Bạn chưa có học kỳ nào.</p>
+                                <button onClick={handleLocalAddSemester} className="ui-action text-[#003375] font-bold hover:underline flex items-center justify-center gap-1 mx-auto text-sm transition-colors border border-transparent hover:border-[#003375] px-3 py-1.5 rounded-lg">
+                                    <Plus size={16} /> Tạo thủ công
+                                </button>
+                            </div>
+                        )}
+                        
+                        {!isInitialState && nonSummerSemesters.length > 0 && nonSummerSemesters.length < ALL_SEMESTERS.length && (selectedUserOverview || isTranscriptEditing) && (
+                            <button onClick={handleLocalAddSemester} className="ui-action w-full py-4 border-2 border-dashed border-gray-300 text-gray-500 hover:text-gray-800 hover:border-gray-400 hover:bg-gray-50 rounded-xl font-semibold flex justify-center items-center gap-2 transition-all">
+                                <Plus size={18}/> Thêm học kỳ mới
+                            </button>
+                        )}
+                    </div>
+                </div>
+                
+            </div>
+        )}
+
+        {/* Các Modal */}
+        {showRankingModal && <SubjectRankingModal subjects={validSubjects} onClose={() => setShowRankingModal(false)} />}
+        {showFailedModal && <FailedSubjectsModal subjects={failedSubjectsList} onClose={() => setShowFailedModal(false)} />}
+        {showYearlyModal && <YearlyStatsModal stats={yearlyStats} onClose={() => setShowYearlyModal(false)} />}
+        <PdfExportModal
+            isOpen={showPdfExportModal}
+            onClose={() => setShowPdfExportModal(false)}
+            yearOptions={pdfExportYearOptions}
+            onExportFull={handleExportFullPdf}
+            onExportFullExcel={handleExportFullExcel}
+            onExportYear={handleExportYearPdf}
+            onExportYearExcel={handleExportYearExcel}
+            isExporting={isExportingPdf}
+        />
+        {showReportModal && <ReportErrorModal isOpen={showReportModal} onClose={() => setShowReportModal(false)} />}
+        {pendingNavigation && (
+            <Overlay className="fixed inset-0 z-[100000] flex items-center justify-center bg-slate-950/55 p-4">
+                <div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-5 shadow-2xl">
+                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                        <AlertTriangle size={24} />
+                    </div>
+                    <h3 className="ui-card-title text-lg font-black text-slate-950">Bảng điểm chưa được lưu</h3>
+                    <p className="ui-body mt-2 text-sm font-medium leading-6 text-slate-600">
+                        Bạn đang sửa bảng điểm. Nếu chuyển chức năng bây giờ, các thay đổi chưa lưu sẽ bị bỏ.
+                    </p>
+                    <div className="mt-5 grid grid-cols-2 gap-3">
+                        <button
+                            type="button"
+                            onClick={() => setPendingNavigation(null)}
+                            className="ui-action h-11 rounded-xl border border-slate-200 bg-white text-sm font-black text-slate-700 hover:bg-slate-50"
+                        >
+                            Ở lại sửa
+                        </button>
+                        <button
+                            type="button"
+                            onClick={confirmPendingNavigation}
+                            className="ui-action h-11 rounded-xl bg-[#003375] text-sm font-black text-white hover:bg-[#002855]"
+                        >
+                            Rời đi
+                        </button>
+                    </div>
+                </div>
+            </Overlay>
+        )}
+            <PushNotificationPrompt />
+    </div>
+  );
+};

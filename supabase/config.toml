@@ -1,0 +1,198 @@
+# Tắt Edge Runtime để tránh lỗi khởi động và nhẹ máy
+[edge_runtime]
+enabled = false
+
+[functions.send-otp-email]
+enabled = true
+verify_jwt = true
+import_map = "./functions/send-otp-email/deno.json"
+entrypoint = "./functions/send-otp-email/index.ts"
+
+# Cấu hình tên miền chính của dự án (Giúp sửa lỗi chuyển hướng sai)
+[auth]
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://127.0.0.1:3000"]
+
+# Bật đăng nhập Google và cấp Key
+[auth.external.google]
+enabled = true
+client_id = "1097002285480-3og7gdbd6v0sid980n6vc9ctshj9u6br.apps.googleusercontent.com"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET)"
+redirect_uri = "http://127.0.0.1:54321/auth/v1/callback"
+
+[functions.auth]
+enabled = true
+verify_jwt = true
+import_map = "./functions/auth/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/auth/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/auth/*.html" ]
+
+[functions.bot]
+enabled = true
+verify_jwt = true
+import_map = "./functions/bot/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/bot/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/bot/*.html" ]
+
+[functions.chat]
+enabled = true
+verify_jwt = true
+import_map = "./functions/chat/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/chat/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/chat/*.html" ]
+
+[functions.courses]
+enabled = true
+verify_jwt = true
+import_map = "./functions/courses/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/courses/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/courses/*.html" ]
+
+[functions.cron]
+enabled = true
+verify_jwt = true
+import_map = "./functions/cron/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/cron/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/cron/*.html" ]
+
+[functions.events]
+enabled = true
+verify_jwt = true
+import_map = "./functions/events/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/events/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/events/*.html" ]
+
+[functions.event-candidates]
+enabled = true
+verify_jwt = true
+import_map = "./functions/event-candidates/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/event-candidates/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/event-candidates/*.html" ]
+
+[functions.event-candidates-analyze]
+enabled = true
+verify_jwt = true
+import_map = "./functions/event-candidates-analyze/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/event-candidates-analyze/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/event-candidates-analyze/*.html" ]
+
+[functions.practice-generate]
+enabled = true
+verify_jwt = false
+import_map = "./functions/practice-generate/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/practice-generate/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/practice-generate/*.html" ]
+
+[functions.practice-content]
+enabled = true
+verify_jwt = false
+import_map = "./functions/practice-content/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/practice-content/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/practice-content/*.html" ]
+
+[functions.practice-import]
+enabled = true
+verify_jwt = false
+import_map = "./functions/practice-import/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/practice-import/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/practice-import/*.html" ]
+
+[functions.moderator-notifications]
+enabled = true
+verify_jwt = true
+import_map = "./functions/moderator-notifications/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/moderator-notifications/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/moderator-notifications/*.html" ]
+
+[functions.push]
+enabled = true
+verify_jwt = false
+import_map = "./functions/push/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/push/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/push/*.html" ]
+
+[functions.hub-notification-crawler]
+enabled = true
+verify_jwt = false
+import_map = "./functions/hub-notification-crawler/deno.json"
+entrypoint = "./functions/hub-notification-crawler/index.ts"
+
+[functions.hub-notification-chat]
+enabled = true
+verify_jwt = false
+import_map = "./functions/hub-notification-chat/deno.json"
+entrypoint = "./functions/hub-notification-chat/index.ts"
+
+[functions.schedule-reminders]
+enabled = true
+verify_jwt = false
+import_map = "./functions/schedule-reminders/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/schedule-reminders/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/schedule-reminders/*.html" ]
+
+[functions.scraper]
+enabled = true
+verify_jwt = true
+import_map = "./functions/scraper/deno.json"
+# Uncomment to specify a custom file path to the entrypoint.
+# Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
+entrypoint = "./functions/scraper/index.ts"
+# Specifies static files to be bundled with the function. Supports glob patterns.
+# For example, if you want to serve static HTML pages in your function:
+# static_files = [ "./functions/scraper/*.html" ]

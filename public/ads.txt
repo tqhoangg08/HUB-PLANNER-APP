@@ -1,0 +1,1 @@
+# Google Ads disabled for the current deployment.

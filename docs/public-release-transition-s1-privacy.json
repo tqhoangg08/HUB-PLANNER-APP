@@ -1,0 +1,150 @@
+{
+  "schema": 1,
+  "base": "d5d5d9d5d6575a2f745b008a8170c7ed823cca93",
+  "authorizesDeployment": false,
+  "scope": {
+    ".github/workflows/deploy-cloudflare-production.yml": "M",
+    ".github/workflows/prepare-v478-assets-artifact.yml": "M",
+    "app/routing/AppRoutes.tsx": "M",
+    "app/routing/ProtectedAppRoutes.tsx": "M",
+    "app/routing/lazyScreens.ts": "M",
+    "components/Handbook.tsx": "M",
+    "components/MobileHandbook.tsx": "M",
+    "components/MobileHandbookPage.tsx": "A",
+    "components/MobilePolicyPages.tsx": "A",
+    "components/UserGuideModal.tsx": "M",
+    "docs/catalogue-s1-privacy-packaging.md": "A",
+    "docs/catalogue-s1-release-packaging.md": "M",
+    "docs/public-release-assets-v478-privacy.json": "A",
+    "docs/public-release-transition-s1-privacy.json": "A",
+    "docs/qa/task10-mobile-typography-spacing/contrast.json": "M",
+    "docs/qa/task10-mobile-typography-spacing/typography-inventory.json": "M",
+    "public/hub-sw.js": "M",
+    "scripts/derive-v478-privacy-capsule.py": "A",
+    "scripts/derive-v478-privacy-modules.mjs": "A",
+    "scripts/package-s1-release-assets.mjs": "M",
+    "scripts/verify-and-package-v478-artifact.py": "M",
+    "scripts/verify-public-baseline-transition.mjs": "M",
+    "tests/catalogue-s1.test.mjs": "M",
+    "tests/fixtures/hk2-release-freeze.mjs": "M",
+    "tests/release-baseline-transition.test.mjs": "M",
+    "tests/transcript-pdf-export.test.mjs": "M",
+    "tests/v478-artifact-packaging.test.py": "M",
+    "utils/handbookFaqs.ts": "M",
+    "utils/pdfExport.ts": "M"
+  },
+  "protectedBlobs": {
+    ".github/workflows/deploy-cloudflare-production.yml": {
+      "before": "bf77c8b521ac337aeb5eb3f41d8be652091e1a9c",
+      "after": "1ab74e4cb93e2a8b00eb5192e13607853ef1181a"
+    },
+    ".github/workflows/prepare-v478-assets-artifact.yml": {
+      "before": "4f9a6425a345ebe8496a972e486ad9f4d553b3a9",
+      "after": "fb4dd3374453ede50fe83a0a7ea3e41841a5a00d"
+    },
+    "app/routing/AppRoutes.tsx": {
+      "before": "c4b1ff371778777b9a50b0ebac43a4e8e9699729",
+      "after": "a5bdb28543640b5fec420f08ff134ab651e3a336"
+    },
+    "app/routing/ProtectedAppRoutes.tsx": {
+      "before": "4ed9e3e9cc800ac176244c1500cf83a4793b05f7",
+      "after": "3dcf98fab4d7fc84d07c141bfcf386368515cfb4"
+    },
+    "app/routing/lazyScreens.ts": {
+      "before": "6b9096ed681a8c4f24d7d337ab52d275bdbd6383",
+      "after": "47b7893427b1c27a90038eb079288150e1a3e711"
+    },
+    "components/Handbook.tsx": {
+      "before": "868b9c21d973180d410f574743fb42ff707a8359",
+      "after": "649b0b3527f32309ce4603d02fc7b074924598b4"
+    },
+    "components/MobileHandbook.tsx": {
+      "before": "93f89e504dda0a9fa7643eed088378797798943f",
+      "after": "a3c9829949dd8267804dc4b8b9005faec6cb9635"
+    },
+    "components/MobileHandbookPage.tsx": {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "f62fa58978c64a64b920bb292e0728c8b6a3650e"
+    },
+    "components/MobilePolicyPages.tsx": {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "9af8855fefb3c72054d53b24660ac24826fb6f4a"
+    },
+    "components/UserGuideModal.tsx": {
+      "before": "b8594ec92ebcf95e1f4bf0f4c7f45aae7fbdbc5b",
+      "after": "5e48860f5635fd21fa8e126218a8001c887c8055"
+    },
+    "docs/catalogue-s1-privacy-packaging.md": {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "d33d5091f980a76fc4b97068ab720ccdc1533278"
+    },
+    "docs/catalogue-s1-release-packaging.md": {
+      "before": "3b06bdccf2aab8304f3a6d2aa215e708907696ee",
+      "after": "ac27ec74f4828ca5a3a7b462d7b7f33c92e48139"
+    },
+    "docs/public-release-assets-v478-privacy.json": {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "741b6910bee980ea2b8d62ea4fde0968a30009ae"
+    },
+    "docs/qa/task10-mobile-typography-spacing/contrast.json": {
+      "before": "67e48870fbcaae728f105b3f36645752937fd445",
+      "after": "342a54e66592d83592bb69d9b5cee8025f28d337"
+    },
+    "docs/qa/task10-mobile-typography-spacing/typography-inventory.json": {
+      "before": "95108d1004449ff403158145fcf8c3a366e081e7",
+      "after": "e76cc970f251549b0bf9dbdfc7e8cadaaebe5817"
+    },
+    "public/hub-sw.js": {
+      "before": "1e5015bc0e744e7bb0492cad70b5ce463f3b89b7",
+      "after": "bd4bf838efa4c99d387ac6112872b2eb7e802b4a"
+    },
+    "scripts/derive-v478-privacy-capsule.py": {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "2407f9787a33c032564f363a76009c5a1a6bcf89"
+    },
+    "scripts/derive-v478-privacy-modules.mjs": {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "49d8d52b9fdc5308f32f378cfa90bcc283945867"
+    },
+    "scripts/package-s1-release-assets.mjs": {
+      "before": "eddec75b1967f64d29d330eac550cf45267cc5c5",
+      "after": "aee9d82e209ff9d87ed290d5dfc6985d4c8b2355"
+    },
+    "scripts/verify-and-package-v478-artifact.py": {
+      "before": "8846342f7395135ff7a3ddfc9f1fcd4123e2fc72",
+      "after": "bb19f33a89f50fa929fcfeaabb0321ef3ae99424"
+    },
+    "scripts/verify-public-baseline-transition.mjs": {
+      "before": "4fd719c7066852d1691661f6d373b933fba339e2",
+      "after": "c24f0f770d50f8b85d7529b738e8128865b6b30f"
+    },
+    "tests/catalogue-s1.test.mjs": {
+      "before": "4721fffcd7182ca78b31f49a3bff43b892992e7f",
+      "after": "16f3f904f88eff1ab1f1b08c26437fcb4957be1e"
+    },
+    "tests/fixtures/hk2-release-freeze.mjs": {
+      "before": "42b81aabf118edb32a64bdfffbc64d0d389c1ae1",
+      "after": "a9dd54306839e886fc35ef92fd6fa04787f166e3"
+    },
+    "tests/release-baseline-transition.test.mjs": {
+      "before": "71c267ad9f52f1d9e8444a584c2259bdbc199c1b",
+      "after": "13c527c0304d831a0c21e30d1908e53907748f1b"
+    },
+    "tests/transcript-pdf-export.test.mjs": {
+      "before": "a5c4ddba66ef16c06b7672ced8e821efb60e59fe",
+      "after": "6cbc74fda18299718738650220ae5d35739d0a1c"
+    },
+    "tests/v478-artifact-packaging.test.py": {
+      "before": "7c9fa652e57079be3982881be7ad54ba64206cf5",
+      "after": "4e48bc6b8e5419db85d61ef365e1e6776f3898b7"
+    },
+    "utils/handbookFaqs.ts": {
+      "before": "e0812d4b1dd2add9964272004a71b0aee6fdb468",
+      "after": "b7ae8a889de597f18dd65e2524dd43cf8fb22a38"
+    },
+    "utils/pdfExport.ts": {
+      "before": "5e8f8b12b0dfe0fcc54f1812a6a1709fb0a23ff2",
+      "after": "4fe7bbfa6557edb6898ba7b86bae81dbcd4e3e87"
+    }
+  }
+}
