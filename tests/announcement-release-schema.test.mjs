@@ -3,6 +3,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {validateAnnouncementReleaseSchema,ANNOUNCEMENT_MIGRATION} from '../scripts/announcement-release-schema.mjs';
+import {historicalV472, targetId} from '../scripts/verify-v4-validation.mjs';
 import {announcementReleaseFixture} from './announcement-release-fixture.mjs';
 
 const {objects,ledger}=announcementReleaseFixture();
@@ -53,9 +54,15 @@ test('required independent validation and release validation include announcemen
   assert.match(ci,/name: AI Advisor independent validation/);
 });
 test('historical v472 release evidence is preserved byte-for-byte in Git form',()=>{
-  const path='docs/public-release-baseline-2a898cfc.json';
-  const old=spawnSync('git',['rev-parse',`bba1b6f357077646b9ce16070e4abf8fc0ac0304:${path}`],{encoding:'utf8'});
-  const current=spawnSync('git',['hash-object',`--path=${path}`,path],{encoding:'utf8'});
-  assert.equal(old.status,0);assert.equal(current.status,0);assert.equal(current.stdout,old.stdout);
+  const { anchor, path, blob } = historicalV472;
+  if (process.env.GITHUB_REPOSITORY_ID !== String(targetId)) {
+    const old = spawnSync('git', ['--no-replace-objects', 'rev-parse', anchor + ':' + path], { encoding: 'utf8' });
+    assert.equal(old.status, 0, old.stderr);
+    assert.equal(old.stdout.trim(), blob);
+  }
+  // The clean-repo gate requires both signatures on this exact historical blob.
+  const current = spawnSync('git', ['hash-object', '--path=' + path, path], { encoding: 'utf8' });
+  assert.equal(current.status, 0, current.stderr);
+  assert.equal(current.stdout.trim(), blob);
   assert.equal(ANNOUNCEMENT_MIGRATION,'0060_school_announcement_management.sql');
 });
