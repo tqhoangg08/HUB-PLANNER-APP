@@ -16,6 +16,9 @@ const s1CleanV4 = {
   protectedBlobs: {
     'components/Handbook.tsx': { before: '649b0b3527f32309ce4603d02fc7b074924598b4', after: 'd7a3e7e14779b64a44e23cd7e75dbe93698b82a4' },
     'components/MobileHandbook.tsx': { before: 'a3c9829949dd8267804dc4b8b9005faec6cb9635', after: '5a207cc76ca58ccaad435fcd25eaa64b30db2eef' },
+    // Validation transport for the clean repository. The trusted runner also
+    // verifies the complete exact diff from the immutable public V4 root.
+    '.github/workflows/ai-advisor-pr-validation.yml': { before: 'af273c9cd3fca7fc7aaa3d6e55af0e94d0df963b', after: '9af21921e1793723a3ecbade7401fb9e296d754c' },
   },
 };
 
