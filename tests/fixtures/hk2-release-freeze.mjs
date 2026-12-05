@@ -22,6 +22,44 @@ const s1CleanV4 = {
   },
 };
 
+export const s1RepositoryCutover = {
+  "base": "a7cb28d17374cd7153ab0cf4431f6298b9b3eb6d",
+  "protectedBlobs": {
+    ".github/workflows/ai-advisor-pr-validation.yml": {
+      "before": "74046525912a53bbd81ed59c234684bac470cdb4",
+      "after": "067db52f00006c0634901f87b52c2c9305451a75"
+    },
+    ".github/workflows/deploy-cloudflare-production.yml": {
+      "before": "1ab74e4cb93e2a8b00eb5192e13607853ef1181a",
+      "after": "c2202c5adcaa4d55b60a47b5f4ff84b73555c105"
+    },
+    ".github/workflows/prepare-v478-assets-artifact.yml": {
+      "before": "fb4dd3374453ede50fe83a0a7ea3e41841a5a00d",
+      "after": "2c34bd8ef95362362236f88a0c95a96c2be12fdf"
+    },
+    "scripts/check-public-release-approval.mjs": {
+      "before": "fbaad382e550ce4710f41b9b89c37cccdfaa6893",
+      "after": "5fb45d67b13becabe0c10dd36ab0e38325236290"
+    },
+    "scripts/release-repository.mjs": {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "01ebf0d8d00cafcf1026538f5c39f0ea7271512a"
+    },
+    "scripts/verify-and-package-v478-artifact.py": {
+      "before": "bb19f33a89f50fa929fcfeaabb0321ef3ae99424",
+      "after": "aca7e52005d0c1cbb35706c0da87a5168c89bdaa"
+    },
+    "scripts/verify-s1-release-transition.mjs": {
+      "before": "0000000000000000000000000000000000000000",
+      "after": "348eff5bf845f886455c48283590a4e53b507af4"
+    }
+  }
+};
+
+export function readPreS1RepositoryTransitionFile(path) {
+  return git('show', s1RepositoryCutover.base + ':' + path);
+}
+
 export function readPreHostnameTransitionFile(path) {
   return git('show', `${HOSTNAME_TRANSITION.base}:${path}`);
 }
@@ -57,7 +95,7 @@ export function assertHk2ReleaseFreeze(anchor, paths, { v477PinTransition = fals
   };
   if (v477PinTransition) assert.ok(paths.includes(guardPath));
   if (courseFacetsTransition) assert.ok(paths.includes('cloudflare'));
-  const transitions = [HOSTNAME_TRANSITION, V478_BASELINE.transition, CATALOGUE_S1_TRANSITION, S1_PRIVACY_TRANSITION, s1CleanV4];
+  const transitions = [HOSTNAME_TRANSITION, V478_BASELINE.transition, CATALOGUE_S1_TRANSITION, S1_PRIVACY_TRANSITION, s1CleanV4, s1RepositoryCutover];
   const start = transitions.findIndex(t => t.base === anchor);
   let segmentAnchor = anchor;
   let segmentBlobs = expected;

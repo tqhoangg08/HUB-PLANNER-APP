@@ -178,6 +178,45 @@ class PackagingTest(unittest.TestCase):
                     self.assertEqual(gate.consume(api, 33, 44, digest, inner_pin["manifestSha256"], inner_pin, now)[ASSET], self.asset)
                     self.assertEqual(gets, ["/actions/artifacts/33", "/actions/runs/44"])
 
+    def test_migrated_artifact_is_bound_to_own_repository_and_release_sha(self):
+        raw = archive(self.entries)
+        wrapper = archive([(gate.CAPSULE, raw, stat.S_IFREG)])
+        pin = self.pin(raw)
+        checksum = gate.digest(wrapper)
+        owner = dict(id=gate.OWNER_ID)
+        run = dict(id=44, path=gate.PUBLISH_WORKFLOW, head_branch="main", head_sha=GIT_SHA,
+                   event="workflow_dispatch", run_attempt=1, status="completed", conclusion="success",
+                   repository=dict(id=gate.APP_REPO_ID), head_repository=dict(id=gate.APP_REPO_ID),
+                   actor=owner, triggering_actor=owner)
+        link = dict(id=44, repository_id=gate.APP_REPO_ID, head_repository_id=gate.APP_REPO_ID,
+                    head_branch="main", head_sha=GIT_SHA)
+        meta = dict(id=33, name=gate.ARTIFACT, expired=False, size_in_bytes=len(wrapper),
+                    digest="sha256:" + checksum, expires_at="2026-12-31T00:00:00Z", workflow_run=link)
+        now = datetime(2026, 11, 28, tzinfo=timezone.utc)
+        for repo_id, run_data, release_head, error in [
+            (gate.APP_REPO_ID, run, GIT_SHA, None),
+            (gate.REPO_ID, run, GIT_SHA, "ARTIFACT_RUN_MISMATCH"),
+            (gate.APP_REPO_ID, {**run, "repository": {"id": gate.REPO_ID}}, GIT_SHA, "ARTIFACT_SOURCE_UNVERIFIED"),
+            (gate.APP_REPO_ID, run, "f" * 40, "ARTIFACT_SOURCE_UNVERIFIED"),
+            (gate.APP_REPO_ID, run, None, "EXACT_RELEASE_HEAD_REQUIRED"),
+        ]:
+            with self.subTest(error=error):
+                downloads = []
+                def download(path, _):
+                    downloads.append(path)
+                    return wrapper
+                api = SimpleNamespace(repository_id=repo_id,
+                                      get_json=lambda path: meta if path.startswith("/actions/artifacts/") else run_data,
+                                      get_zip=download)
+                args = (api, 33, 44, checksum, pin["manifestSha256"], pin, now)
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        gate.consume(*args, release_head=release_head)
+                    self.assertEqual(downloads, [])
+                else:
+                    self.assertEqual(gate.consume(*args, release_head=release_head)[ASSET], self.asset)
+                    self.assertEqual(downloads, ["/actions/artifacts/33/zip"])
+
     def test_signed_redirect_never_receives_token(self):
         for host, ok in [("productionresultssa0.blob.core.windows.net", True), ("example.invalid", False)]:
             calls = []

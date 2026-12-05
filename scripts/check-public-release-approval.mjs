@@ -2,7 +2,12 @@
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 
-export const RELEASE_REPOSITORY='tqhoangg08/HUB-PLANNER';
+import {appReleaseRepository, releaseOwner, selectReleaseRepository} from './release-repository.mjs';
+const releaseIdentity=selectReleaseRepository();
+export const RELEASE_REPOSITORY=releaseIdentity.name;
+const cleanReleaseRepository=releaseIdentity.id===appReleaseRepository.id;
+const repositoryMatches = repository => repository?.full_name===RELEASE_REPOSITORY &&
+  (!cleanReleaseRepository || repository.id===releaseIdentity.id);
 export const RELEASE_ENVIRONMENT='public-production';
 export const RELEASE_WORKFLOW='.github/workflows/deploy-cloudflare-production.yml';
 export const RELEASE_CHECK='AI Advisor independent validation';
@@ -14,13 +19,14 @@ const fail=code=>{throw Error(code);};
 export function validateDispatchContext(c){
   const {sha,head,event,ref,repository,branch,run,runId,attempt,actorId,triggeringActor,workflowRef}=c;
   if(event!=='workflow_dispatch'||ref!=='refs/heads/main'||!SHA.test(sha||'')||sha!==head||
-    repository?.full_name!==RELEASE_REPOSITORY||repository.default_branch!=='main'||
+    !repositoryMatches(repository)||repository.default_branch!=='main'||
     branch?.name!=='main'||branch.commit?.sha!==sha||run?.head_sha!==sha||run.head_branch!=='main'||
     run.event!=='workflow_dispatch'||run.path!==RELEASE_WORKFLOW||String(run.id)!==runId||
-    run.repository?.full_name!==RELEASE_REPOSITORY||workflowRef!==`${RELEASE_REPOSITORY}/${RELEASE_WORKFLOW}@refs/heads/main`)
+    !repositoryMatches(run.repository)||workflowRef!==`${RELEASE_REPOSITORY}/${RELEASE_WORKFLOW}@refs/heads/main`)
     fail('EXACT_MAIN_APPROVAL_REQUIRED');
   const owner=repository.owner;
-  if(owner?.type!=='User'||!Number.isSafeInteger(owner.id)||owner.id<=0||run.actor?.id!==owner.id||
+  if(owner?.type!=='User'||!Number.isSafeInteger(owner.id)||owner.id<=0||
+    (cleanReleaseRepository && (owner.id!==releaseOwner.id||owner.login!==releaseOwner.login))||run.actor?.id!==owner.id||
     run.triggering_actor?.id!==owner.id||actorId!==String(owner.id)||triggeringActor!==owner.login||
     attempt!=='1'||run.run_attempt!==1)fail('SOLO_OWNER_DISPATCH_REQUIRED');
   return true;
@@ -35,7 +41,11 @@ export function validateEnvironment(environment,policies){
   const timers=rules.filter(r=>r.type==='wait_timer');
   if(timers.length!==1||!Number.isInteger(timers[0].wait_timer)||timers[0].wait_timer<5||timers[0].wait_timer>43200)
     fail('WAIT_TIMER_REQUIRED');
-  if(rules.filter(r=>r.type==='required_reviewers').length>1)fail('OWNER_GITHUB_REVIEW_REQUIRED');
+  const reviewers=rules.filter(r=>r.type==='required_reviewers');
+  if(reviewers.length>1||(cleanReleaseRepository&&(reviewers.length!==1||
+    reviewers[0].prevent_self_review!==false||reviewers[0].reviewers?.length!==1||
+    reviewers[0].reviewers[0].type!=='User'||reviewers[0].reviewers[0].reviewer?.id!==releaseOwner.id)))
+    fail('OWNER_GITHUB_REVIEW_REQUIRED');
   if(policies?.total_count!==1||!Array.isArray(policies.branch_policies)||policies.branch_policies.length!==1||
     policies.branch_policies[0].name!=='main'||policies.branch_policies[0].type!=='branch')fail('MAIN_ONLY_ENVIRONMENT_REQUIRED');
   return true;
@@ -110,13 +120,19 @@ export function validateReleaseApproval(c){
         fail('SEPARATE_OWNER_APPROVAL_REQUIRED');
     }
   }
+  requireExactMainCI(c,now);
+  return true;
+}
+
+function requireExactMainCI(c,now=Date.now()){
   const r=latestCheck(c.checkRuns,c.sha);
   if(!Array.isArray(c.ciRuns)||Date.parse(r.started_at)>now||r.status!=='completed'||r.conclusion!=='success'||!c.ciRuns.some(ci=>
       r.details_url===`https://github.com/${RELEASE_REPOSITORY}/actions/runs/${ci.id}/job/${r.id}`&&
       ci.path===VALIDATION_WORKFLOW&&ci.head_sha===c.sha&&ci.head_branch==='main'&&ci.event==='workflow_dispatch'&&
-      ci.repository?.full_name===RELEASE_REPOSITORY&&ci.status==='completed'&&ci.conclusion==='success'))
+      repositoryMatches(ci.repository)&&ci.status==='completed'&&ci.conclusion==='success'&&
+      (!cleanReleaseRepository||(ci.run_attempt===1&&ci.actor?.id===releaseOwner.id&&
+        ci.triggering_actor?.id===releaseOwner.id))))
     fail('EXACT_SHA_CI_REQUIRED');
-  return true;
 }
 
 // Only GET fixed GitHub.com endpoints. No token fallback, anonymous retry or
@@ -149,7 +165,18 @@ export async function readGitHubReleaseMetadata(context,{ciToken,metadataToken,f
   const c={...context,repository,branch,run,environment,deploymentPolicies};
   validateDispatchContext(c);validateEnvironment(environment,deploymentPolicies);
   if(branch.protected!==true)fail('MAIN_PROTECTION_REQUIRED');
-  if(preflight)return c; // No deployment uses this partial check.
+  if(preflight){
+    if(cleanReleaseRepository){
+      const checkRuns=await readChecks(get,c.sha);
+      const check=latestCheck(checkRuns,c.sha);
+      const match=check.details_url?.match(/^https:\/\/github\.com\/tqhoangg08\/HUB-PLANNER-APP\/actions\/runs\/(\d+)\/job\/(\d+)$/);
+      if(!match||match[2]!==String(check.id))fail('CI_PROVENANCE_UNVERIFIED');
+      const ciRuns=[await get(`/actions/runs/${match[1]}`)];
+      requireExactMainCI({...c,checkRuns,ciRuns});
+      return {...c,checkRuns,ciRuns};
+    }
+    return c; // No deployment uses this partial check.
+  }
   // Always read classic protection, including when active rulesets also exist.
   // Never request write-only bypass metadata or fall back on a ruleset/404.
   const classicProtection=await protectedGet('/branches/main/protection');
@@ -185,7 +212,7 @@ export async function verifyGitHubCIReadAccess({sha,runId,event},{ciToken,fetchI
   const get=githubReader(ciToken,fetchImpl);
   const [checks,run]=await Promise.all([readChecks(get,sha),get(`/actions/runs/${runId}`)]);
   const check=latestCheck(checks,sha);
-  if(run?.head_sha!==sha||run.path!==VALIDATION_WORKFLOW||run.repository?.full_name!==RELEASE_REPOSITORY||
+  if(run?.head_sha!==sha||run.path!==VALIDATION_WORKFLOW||!repositoryMatches(run.repository)||
     String(run.id)!==runId||run.event!==event||check.details_url!==`https://github.com/${RELEASE_REPOSITORY}/actions/runs/${runId}/job/${check.id}`)
     fail('CI_PROBE_PROVENANCE_REQUIRED');
   return true; // Current run may still be in progress; final release requires success.

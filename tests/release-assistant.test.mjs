@@ -287,7 +287,7 @@ test('PowerShell entrypoint supports --help and rejects token arguments without 
   catch(e){assert.match(e.stderr,/UNSUPPORTED_RELEASE_ARGUMENT/);assert.ok(!e.stderr.includes('SECRET'));}
 });
 test('Actions can run offline regressions/help but cannot run Owner commands',()=>{
-  const env={...process.env,GITHUB_ACTIONS:'true'};
+  const env={...process.env,GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'tqhoangg08/HUB-PLANNER',GITHUB_REPOSITORY_ID:'1126820605'};
   assert.match(execFileSync(process.execPath,['scripts/release-assistant.mjs','--help'],{encoding:'utf8',env}),/HUB Release Assistant/);
   try {execFileSync(process.execPath,['scripts/release-assistant.mjs','prepare'],{encoding:'utf8',stdio:'pipe',env});assert.fail('must reject');}
   catch(e){assert.match(e.stderr,/LOCAL_OWNER_TERMINAL_ONLY/);}

@@ -2,7 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {validateEnvironment as validateReleaseEnvironment} from '../scripts/check-public-release-approval.mjs';
+import {fileURLToPath} from 'node:url';
+import {appReleaseRepository,legacyReleaseRepository,releaseOwner} from '../scripts/release-repository.mjs';
+
+const releaseGuard = new URL('../scripts/check-public-release-approval.mjs', import.meta.url);
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const checkEnvironment = [
+  "import {readFileSync} from 'node:fs';",
+  "import {validateEnvironment} from " + JSON.stringify(releaseGuard.href) + ";",
+  "const [environment, policies] = JSON.parse(readFileSync(0, 'utf8'));",
+  "try { validateEnvironment(environment, policies); console.log('PASS'); }",
+  "catch (error) { console.log(error.message); }",
+].join('\n');
+
+function releaseEnvironmentResult(fixture, identity) {
+  return execFileSync(process.execPath, ['--input-type=module', '-e', checkEnvironment], {
+    cwd: repoRoot, encoding: 'utf8',
+    input: JSON.stringify([fixture[environmentPath], fixture[policiesPath]]),
+    env: {
+      ...process.env, GITHUB_ACTIONS: 'true', HUB_RELEASE_REPOSITORY: identity.name,
+      GITHUB_REPOSITORY: identity.name, GITHUB_REPOSITORY_ID: String(identity.id),
+    },
+  }).trim();
+}
 
 // Test the exact embedded workflow code, not a duplicate implementation.
 const workflow = readFileSync(new URL('../.github/workflows/public-release-metadata-probe.yml', import.meta.url), 'utf8').replace(/\r\n/g,'\n');
@@ -71,10 +93,19 @@ for(const [label,change] of [
   ['GitHub rule identifiers',f=>{Object.assign(f,reviewerFixtures());f[environmentPath].protection_rules.forEach((r,i)=>Object.assign(r,{id:i+1,node_id:`rule-${i}`}));}]
 ])test(`environment ${label} agrees with release guard and remains metadata-only`,async()=>{
   const f=fixtures();change(f);
-  assert.equal(validateReleaseEnvironment(f[environmentPath],f[policiesPath]),true);
+  assert.equal(releaseEnvironmentResult(f,legacyReleaseRepository),'PASS');
   const h=harness(f);
   assert.deepEqual(await probe(context(),h.options),{approvalVariablesPresent:false});
   assert.ok(h.calls.every(c=>c.options.method==='GET'));
+});
+
+test('clean repository requires the exact owner reviewer even under legacy probe fixtures', () => {
+  assert.equal(releaseEnvironmentResult(fixtures(),appReleaseRepository),'OWNER_GITHUB_REVIEW_REQUIRED');
+  const f=reviewerFixtures();
+  assert.equal(releaseEnvironmentResult(f,appReleaseRepository),'OWNER_GITHUB_REVIEW_REQUIRED');
+  const [entry]=f[environmentPath].protection_rules.find(rule=>rule.type==='required_reviewers').reviewers;
+  entry.reviewer={...releaseOwner,type:'User'};
+  assert.equal(releaseEnvironmentResult(f,appReleaseRepository),'PASS');
 });
 
 for(const [label,change] of [

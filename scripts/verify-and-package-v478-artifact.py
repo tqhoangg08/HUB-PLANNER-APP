@@ -17,6 +17,9 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "tqhoangg08/HUB-PLANNER"
 REPO_ID = 1126820605
+APP_REPO = "tqhoangg08/HUB-PLANNER-APP"
+APP_REPO_ID = 1480575288
+REPOSITORIES = {REPO: REPO_ID, APP_REPO: APP_REPO_ID}
 OWNER_ID = 252552483
 PUBLISH_WORKFLOW = ".github/workflows/prepare-v478-assets-artifact.yml"
 ARTIFACT = "v478-frontend-assets-privacy"
@@ -156,20 +159,23 @@ def read_response(host, path, headers, cap, timeout=30):
 
 
 class GitHub:
-    def __init__(self, token, transport=read_response):
+    def __init__(self, token, transport=read_response, repository=REPO):
         require(bool(token) and not re.search(r"\s", token), "GITHUB_READ_TOKEN_REQUIRED")
         self.headers = {"Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28"}
+        require(repository in REPOSITORIES, "GITHUB_REPOSITORY_MISMATCH")
         self.transport = transport
+        self.repository = repository
+        self.repository_id = REPOSITORIES[repository]
 
     def get_json(self, path):
-        status, _, body = self.transport("api.github.com", "/repos/" + REPO + path,
+        status, _, body = self.transport("api.github.com", "/repos/" + self.repository + path,
                                          {**self.headers, "Accept": "application/vnd.github+json"}, 256 * 1024)
         require(status == 200, "GITHUB_METADATA_UNAVAILABLE")
         return decode_json(body)
 
     def get_zip(self, path, limit, release_asset=False):
         accept = "application/octet-stream" if release_asset else "application/vnd.github+json"
-        status, redirect, raw = self.transport("api.github.com", "/repos/" + REPO + path,
+        status, redirect, raw = self.transport("api.github.com", "/repos/" + self.repository + path,
                                                {**self.headers, "Accept": accept}, limit)
         if release_asset and status == 200:
             return raw
@@ -186,7 +192,11 @@ class GitHub:
         return raw
 
 
-def consume(github, artifact_id, run_id, zip_sha, manifest_sha, pin, now=None):
+def consume(github, artifact_id, run_id, zip_sha, manifest_sha, pin, now=None, release_head=None):
+    repository_id = getattr(github, "repository_id", REPO_ID)
+    if repository_id == APP_REPO_ID:
+        require(isinstance(release_head, str) and re.fullmatch(r"[a-f0-9]{40}", release_head),
+                "EXACT_RELEASE_HEAD_REQUIRED")
     require(manifest_sha == pin["manifestSha256"], "MANIFEST_PIN_MISMATCH")
     meta = github.get_json(f"/actions/artifacts/{artifact_id}")
     require(meta.get("id") == artifact_id and meta.get("name") == ARTIFACT
@@ -195,17 +205,18 @@ def consume(github, artifact_id, run_id, zip_sha, manifest_sha, pin, now=None):
     now = now or datetime.now(timezone.utc)
     require(datetime.fromisoformat(meta["expires_at"].replace("Z", "+00:00")) > now, "ARTIFACT_EXPIRED")
     linked = meta.get("workflow_run") or {}
-    require(linked.get("id") == run_id and linked.get("repository_id") == REPO_ID
-            and linked.get("head_repository_id") == REPO_ID and linked.get("head_branch") == "main",
+    require(linked.get("id") == run_id and linked.get("repository_id") == repository_id
+            and linked.get("head_repository_id") == repository_id and linked.get("head_branch") == "main",
             "ARTIFACT_RUN_MISMATCH")
     run = github.get_json(f"/actions/runs/{run_id}")
     require(run.get("id") == run_id and run.get("path") == PUBLISH_WORKFLOW
             and run.get("head_branch") == "main" and run.get("head_sha") == linked.get("head_sha")
+            and (repository_id != APP_REPO_ID or run.get("head_sha") == release_head)
             and re.fullmatch(r"[a-f0-9]{40}", run.get("head_sha", ""))
             and run.get("event") == "workflow_dispatch" and run.get("run_attempt") == 1
             and run.get("status") == "completed" and run.get("conclusion") == "success"
-            and (run.get("repository") or {}).get("id") == REPO_ID
-            and (run.get("head_repository") or {}).get("id") == REPO_ID
+            and (run.get("repository") or {}).get("id") == repository_id
+            and (run.get("head_repository") or {}).get("id") == repository_id
             and all((run.get(actor) or {}).get("id") == OWNER_ID for actor in ("actor", "triggering_actor")),
             "ARTIFACT_SOURCE_UNVERIFIED")
     raw = github.get_zip(f"/actions/artifacts/{artifact_id}/zip", OUTER_LIMIT)
@@ -265,7 +276,10 @@ def package_dist(files, pin, dist):
 
 
 def main(args, env):
-    github = GitHub(env.get("GH_TOKEN", ""))
+    repository = env.get("GITHUB_REPOSITORY")
+    require(repository in REPOSITORIES and env.get("GITHUB_REPOSITORY_ID") == str(REPOSITORIES[repository]),
+            "GITHUB_REPOSITORY_MISMATCH")
+    github = GitHub(env.get("GH_TOKEN", ""), repository=repository)
     pin = decode_json(PIN.read_bytes())
     original = decode_json(PARENT_PIN.read_bytes())
     require(pin.get("schema") == 2 and pin.get("parentCapsuleSha256") == original["capsuleSha256"]
@@ -273,13 +287,12 @@ def main(args, env):
             and pin["auxiliaryAssets"] == original["auxiliaryAssets"]
             and pin["assetCount"] == original["assetCount"]
             and pin["capsuleSha256"] != original["capsuleSha256"], "DERIVATIVE_PIN_REQUIRED")
-    require(env.get("GITHUB_REPOSITORY") == REPO, "GITHUB_REPOSITORY_MISMATCH")
     if len(args) == 2 and args[0] == "consume":
         artifact_id = positive_id(env.get("ASSET_ARTIFACT_ID"))
         run_id = positive_id(env.get("ASSET_RUN_ID"))
         zip_sha = sha_pin(env.get("ASSET_GITHUB_ZIP_SHA256"))
         manifest_sha = sha_pin(env.get("ASSET_MANIFEST_SHA256"))
-        files = consume(github, artifact_id, run_id, zip_sha, manifest_sha, pin)
+        files = consume(github, artifact_id, run_id, zip_sha, manifest_sha, pin, release_head=env.get("GITHUB_SHA"))
         copied = package_dist(files, pin, Path(args[1]))
         print(json.dumps({"artifactId": artifact_id, "sourceRunId": run_id, "githubZipSha256": zip_sha,
                           "capsuleSha256": pin["capsuleSha256"], "manifestSha256": manifest_sha, "auxiliaryCopied": copied}))
@@ -288,6 +301,10 @@ def main(args, env):
                 and env.get("GITHUB_ACTOR") == env.get("GITHUB_TRIGGERING_ACTOR")
                 and env.get("GITHUB_RUN_ATTEMPT") == "1" and env.get("GITHUB_REF") == "refs/heads/main"
                 and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "CAPSULE_UPLOAD_OWNER_REQUIRED")
+        if repository == APP_REPO:
+            branch = github.get_json("/branches/main")
+            require(branch.get("protected") is True and re.fullmatch(r"[a-f0-9]{40}", env.get("GITHUB_SHA", ""))
+                    and (branch.get("commit") or {}).get("sha") == env["GITHUB_SHA"], "EXACT_PROTECTED_STAGE_HEAD_REQUIRED")
         stage_release_asset(github, positive_id(env.get("CAPSULE_RELEASE_ASSET_ID")), pin, Path(args[1]))
         print(json.dumps({"capsuleSha256": pin["capsuleSha256"], "manifestSha256": pin["manifestSha256"]}))
     else:
