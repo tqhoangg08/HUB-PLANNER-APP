@@ -726,8 +726,8 @@ test('CLI cannot select arbitrary from/to percentages or disable drift checking'
 
 test('historical v475 security surfaces remain byte-equivalent under the current reviewed pin',()=>{
   const e=JSON.parse(readFileSync('docs/public-release-baseline-4a9e7d99.json','utf8'));
-  const original=path=>{
-    const r=spawnSync('git',['show',`${e.mainAtPreparation}:${path}`],{encoding:'utf8'});
+  const original=(path,anchor=e.mainAtPreparation)=>{
+    const r=spawnSync('git',['show',anchor+':'+path],{encoding:'utf8'});
     assert.equal(r.status,0,r.stderr);return r.stdout.replace(/\r\n/g,'\n');
   };
   const path='scripts/check-public-release-state.mjs';
@@ -738,14 +738,18 @@ test('historical v475 security surfaces remain byte-equivalent under the current
   assert.equal(normalize(current),normalize(previous));
   assert.equal(current.split('\n').length,previous.split('\n').length);
   assert.deepEqual(current.split('\n').flatMap((line,index)=>line===previous.split('\n')[index]?[]:[index+1]),[13,14,15]);
+  const validationWorkflow='.github/workflows/ai-advisor-pr-validation.yml';
+  const validationBase='fa579309d4eec7a3f050a51cb6d01cc79ba70971';
   for(const path of ['scripts/check-public-release-approval.mjs','scripts/release-assistant-core.mjs','scripts/release-assistant-api.mjs',
-    '.github/workflows/deploy-cloudflare-production.yml','.github/workflows/ai-advisor-pr-validation.yml','cloudflare/wrangler.jsonc',
+    '.github/workflows/deploy-cloudflare-production.yml',validationWorkflow,'cloudflare/wrangler.jsonc',
     'scripts/scholarship-release-schema.mjs','scripts/announcement-release-schema.mjs','scripts/announcement-release-schema.json']){
     const workflow = '.github/workflows/deploy-cloudflare-production.yml';
-    const current=['cloudflare/wrangler.jsonc', workflow].includes(path)
-      ? readPreHostnameTransitionFile(path) : readFileSync(path,'utf8');
+    const current=path===validationWorkflow ? original(path,validationBase)
+      : ['cloudflare/wrangler.jsonc', workflow].includes(path)
+        ? readPreHostnameTransitionFile(path) : readFileSync(path,'utf8');
     assert.equal(current.replace(/\r\n/g,'\n'),original(path),path);
   }
+  assertHk2ReleaseFreeze(e.mainAtPreparation,[validationWorkflow]);
 });
 
 test('v474 baseline changes only the reviewed pin and comments; release workflow and owner approval stay unchanged',()=>{
