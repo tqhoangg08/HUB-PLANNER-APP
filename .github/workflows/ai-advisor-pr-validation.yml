@@ -31,11 +31,12 @@ jobs:
           node-version: 22
           cache: npm
       - name: Require signed exact-tree validation on the clean repository
+        if: github.repository_id == '1480575288'
         env:
           V4_VALIDATION_POLICY: ${{ vars.V4_VALIDATION_POLICY }}
           V4_VALIDATION_RECEIPT: ${{ vars.V4_VALIDATION_RECEIPT }}
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/verify-v4-validation.mjs
+        run: node scripts/verify-s1-release-transition.mjs
       - name: Install locked dependencies without lifecycle scripts
         run: npm ci --ignore-scripts
       - name: Metadata probe security regressions (offline, no secrets)
@@ -68,6 +69,12 @@ jobs:
         run: |
           node --test scripts/hub-roster-parser.test.mjs tools/hub-devtools-snippets/hk1-course-schedule-audit.test.mjs
           node --test tests/v4-validation.test.mjs
+      - name: S1 release transition and packaging regressions
+        if: github.repository_id == '1480575288'
+        run: |
+          node --test tests/s1-release-repository.test.mjs
+          env -u GITHUB_ACTIONS -u GITHUB_REPOSITORY -u GITHUB_REPOSITORY_ID node --test tests/public-release-solo-owner.test.mjs tests/release-assistant.test.mjs
+          python3 -B tests/v478-artifact-packaging.test.py
       - name: Diff whitespace check
         run: git diff --check HEAD^ HEAD
       - name: Verify real GitHub Actions read-only CI credentials (not release approval)
@@ -81,4 +88,4 @@ jobs:
           V4_VALIDATION_POLICY: ${{ vars.V4_VALIDATION_POLICY }}
           V4_VALIDATION_RECEIPT: ${{ vars.V4_VALIDATION_RECEIPT }}
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/verify-v4-validation.mjs --final
+        run: node scripts/verify-s1-release-transition.mjs --final

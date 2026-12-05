@@ -1,6 +1,6 @@
 import test from 'node:test';
 import './release-baseline-transition.test.mjs';
-import {assertHk2ReleaseFreeze,readPreHostnameTransitionFile} from './fixtures/hk2-release-freeze.mjs';
+import {assertHk2ReleaseFreeze,readPreHostnameTransitionFile,readPreS1RepositoryTransitionFile} from './fixtures/hk2-release-freeze.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -746,7 +746,8 @@ test('historical v475 security surfaces remain byte-equivalent under the current
     const workflow = '.github/workflows/deploy-cloudflare-production.yml';
     const current=path===validationWorkflow ? original(path,validationBase)
       : ['cloudflare/wrangler.jsonc', workflow].includes(path)
-        ? readPreHostnameTransitionFile(path) : readFileSync(path,'utf8');
+        ? readPreHostnameTransitionFile(path) : path==='scripts/check-public-release-approval.mjs'
+          ? readPreS1RepositoryTransitionFile(path) : readFileSync(path,'utf8');
     assert.equal(current.replace(/\r\n/g,'\n'),original(path),path);
   }
   assertHk2ReleaseFreeze(e.mainAtPreparation,[validationWorkflow]);
@@ -761,7 +762,7 @@ test('v474 baseline changes only the reviewed pin and comments; release workflow
   const path='scripts/check-public-release-state.mjs';
   assert.equal(normalize(readPreHostnameTransitionFile(path).replace(/\r\n/g,'\n')),normalize(git(path)));
   const workflow = '.github/workflows/deploy-cloudflare-production.yml';
-  assert.equal(readFileSync('scripts/check-public-release-approval.mjs','utf8').replace(/\r\n/g,'\n'),git('scripts/check-public-release-approval.mjs'));
+  assert.equal(readPreS1RepositoryTransitionFile('scripts/check-public-release-approval.mjs').replace(/\r\n/g,'\n'),git('scripts/check-public-release-approval.mjs'));
   assert.equal(readPreHostnameTransitionFile(workflow).replace(/\r\n/g,'\n'),git(workflow));
   assertHk2ReleaseFreeze(evidence.sha,[workflow]);
 });

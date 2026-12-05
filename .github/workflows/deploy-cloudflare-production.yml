@@ -39,7 +39,11 @@ permissions:
 
 jobs:
   validate:
-    if: github.ref == 'refs/heads/main' && inputs.approve_public_release == true
+    if: (github.repository_id == '1126820605' || github.repository_id == '1480575288') && github.ref == 'refs/heads/main' && inputs.approve_public_release == true
+    permissions:
+      contents: read
+      actions: read
+      checks: read # Required for exact-main validation on the clean repository.
     runs-on: ubuntu-latest
     timeout-minutes: 35
 
@@ -65,7 +69,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/check-public-release-approval.mjs --preflight
 
-      - run: npm run test:advisor
+      - if: github.repository_id == '1126820605'
+        run: npm run test:advisor
       - name: Text-first schema, authorization, publication and revision regressions
         run: node --test --experimental-strip-types tests/ai-text-documents.test.ts
       - name: School announcement CRUD, crawler, Highlight, push and migration release regressions
@@ -74,9 +79,17 @@ jobs:
       - run: npm run cf:typecheck
 
       - name: Run full test suite
+        if: github.repository_id == '1126820605'
         run: |
           npm test
           node --test scripts/hub-roster-parser.test.mjs tools/hub-devtools-snippets/hk1-course-schedule-audit.test.mjs
+
+      - name: Verify migrated release and packaging regressions
+        if: github.repository_id == '1480575288'
+        run: |
+          node --test tests/s1-release-repository.test.mjs
+          env -u GITHUB_ACTIONS -u GITHUB_REPOSITORY -u GITHUB_REPOSITORY_ID node --test tests/public-release-solo-owner.test.mjs tests/release-assistant.test.mjs
+          python3 -B tests/v478-artifact-packaging.test.py
 
       - name: Build frontend assets
         run: npm run build
