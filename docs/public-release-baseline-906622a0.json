@@ -1,0 +1,72 @@
+{
+  "worker": "hub-planner-public-dev-api",
+  "version": "906622a0-ca31-49dd-8a4d-27bcda817c70",
+  "previousVersion": "65f4241b-b2ab-48db-ac3d-1c9d772bb981",
+  "previousReceipt": "docs/public-release-baseline-65f4241b.json",
+  "sha": "165f1ea85efbd2d581c6f15d865243bc34f503ca",
+  "tree": "54a24f4858a5774684d8f0130e99264c94afaf26",
+  "exactMainCi": {
+    "runId": 47496214848,
+    "checkId": 145599798831,
+    "conclusion": "success",
+    "checkoutSha": "165f1ea85efbd2d581c6f15d865243bc34f503ca"
+  },
+  "release": {
+    "repository": "tqhoangg08/HUB-PLANNER-APP",
+    "repositoryId": 1480575288,
+    "url": "https://github.com/tqhoangg08/HUB-PLANNER-APP/actions/runs/47783963130",
+    "runId": 47783963130,
+    "workflow": ".github/workflows/deploy-cloudflare-production.yml",
+    "attempt": 1,
+    "event": "workflow_dispatch",
+    "actorId": 252552483,
+    "ownerReviewerId": 252552483,
+    "environment": "public-production",
+    "conclusion": "success",
+    "validateJobId": 146509468808,
+    "releasePublicJobId": 146509905055,
+    "receipts": [
+      "PUBLIC_LIVE_STATE_GATE=PASS; PHASE=predeploy; PUBLIC_VERSION=65f4241b-b2ab-48db-ac3d-1c9d772bb981",
+      "PUBLIC_ONLY_SOLO_OWNER_APPROVAL=PASS",
+      "Current Version ID: 906622a0-ca31-49dd-8a4d-27bcda817c70",
+      "PUBLIC_LIVE_STATE_GATE=PASS; PHASE=postdeploy; PUBLIC_VERSION=906622a0-ca31-49dd-8a4d-27bcda817c70"
+    ]
+  },
+  "servingTraffic": [
+    {
+      "versionId": "906622a0-ca31-49dd-8a4d-27bcda817c70",
+      "percentage": 100
+    }
+  ],
+  "deploymentEvidence": "Release workflow postdeploy checked the actual active traffic version and configured bindings.",
+  "capsule": {
+    "preparationRunId": 47496434341,
+    "artifactId": 15922289269,
+    "githubZipSha256": "417459c2dcf35dc864a7d2e62d16812f00663015b67f2e0cfe7d2589c43cb11a",
+    "manifestSha256": "9746820b0963a800bbb798cdc1bdd4759b24e15511889ff09b8340c749a712a1"
+  },
+  "publicationGateGitBlob": "fe115af4e2e38537806071f33986f930c43dc31b",
+  "evidenceLimits": {
+    "schemaEvidence": "Successful predeploy and postdeploy receipts",
+    "schemaIndependentlyRequeried": false,
+    "frontendByteParityIndependentlyVerified": false
+  },
+  "authorizesDeployment": false,
+  "transition": {
+    "base": "165f1ea85efbd2d581c6f15d865243bc34f503ca",
+    "protectedBlobs": {
+      "scripts/check-public-release-state.mjs": {
+        "before": "206b520fff9fb393475a130e7b9e366c5b920e89",
+        "after": "fa72bb499ba431bbe168941fbaed21a8515731c3"
+      },
+      "scripts/verify-s1-release-transition.mjs": {
+        "before": "348eff5bf845f886455c48283590a4e53b507af4",
+        "after": "e0fb849b47bd2aa917594ff44dcc61ece02c0c4c"
+      },
+      "tests/public-release-v2-rollout.test.mjs": {
+        "before": "3b5ab1af92889eda9f1886672fb46c2fde39e4fc",
+        "after": "1a4123e5d8c2d7ef4fcb266034bc6ca10f706675"
+      }
+    }
+  }
+}
