@@ -26,6 +26,7 @@ type BetterAuthIdentityErrorCode =
 
 const INTERNAL_AUTH_ORIGIN = 'https://auth-service.internal';
 const INTERNAL_SESSION_PATH = '/internal/auth/session';
+const INTERNAL_CATALOGUE_SESSION_PATH = '/internal/auth/catalogue-session';
 const INTERNAL_STAFF_PATH = '/internal/auth/staff';
 const INTERNAL_STAFF_LIST_PATH = '/internal/auth/staff-list';
 const MAX_COOKIE_BYTES = 16_384;
@@ -124,7 +125,7 @@ export class BetterAuthIdentityError extends Error {
 const requireInternalIdentity = async (
   request: Request,
   env: BetterAuthIdentityEnv,
-  internalPath: typeof INTERNAL_SESSION_PATH | typeof INTERNAL_STAFF_PATH
+  internalPath: typeof INTERNAL_SESSION_PATH | typeof INTERNAL_STAFF_PATH | typeof INTERNAL_CATALOGUE_SESSION_PATH
 ): Promise<BetterAuthIdentity> => {
   const cookie = request.headers.get('Cookie') || '';
   if (!cookie || cookie.length > MAX_COOKIE_BYTES) {
@@ -180,6 +181,11 @@ export const requireBetterAuthSession = (
   request: Request,
   env: BetterAuthIdentityEnv
 ) => requireInternalIdentity(request, env, INTERNAL_SESSION_PATH);
+
+export const requireBetterAuthCatalogueSession = (
+  request: Request,
+  env: BetterAuthIdentityEnv
+) => requireInternalIdentity(request, env, INTERNAL_CATALOGUE_SESSION_PATH);
 
 export const requireBetterAuthStaff = async (
   request: Request,

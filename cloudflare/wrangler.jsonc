@@ -154,6 +154,11 @@
         "limit": 120,
         "period": 60
       }
+    },
+    {
+      "name": "CATALOGUE_ACCOUNT_RATE_LIMIT",
+      "namespace_id": "45871913",
+      "simple": { "limit": 96, "period": 60 }
     }
   ]
 }

@@ -10,9 +10,11 @@ import ts from 'typescript';
 import {checkPublicReleaseState,validatePublicReleaseState,validateTextFirstReleaseSchema,TEXT_FIRST_MIGRATIONS,PUBLIC_RELEASE_ACCOUNT,PUBLIC_RELEASE_DB,PUBLIC_RELEASE_PREDEPLOY_VERSION,SCHOLARSHIP_LIMITER} from '../scripts/check-public-release-state.mjs';
 import {validateScholarshipReleaseSchema,SCHOLARSHIP_MIGRATIONS,SCHOLARSHIP_SCHEMA_QUERY} from '../scripts/scholarship-release-schema.mjs';
 import {ANNOUNCEMENT_SCHEMA_QUERY,ANNOUNCEMENT_LEDGER_QUERY} from '../scripts/announcement-release-schema.mjs';
+import {CATALOGUE_LIMITER} from '../scripts/catalogue-s2-release.mjs';
 import {announcementReleaseFixture} from './announcement-release-fixture.mjs';
 
 const config=ts.parseConfigFileTextToJson('cloudflare/wrangler.jsonc',readFileSync('cloudflare/wrangler.jsonc','utf8')).config;
+const releaseSha='a'.repeat(40),authId='33333333-3333-4333-8333-333333333333';
 const before=PUBLIC_RELEASE_PREDEPLOY_VERSION,after='22222222-2222-4222-8222-222222222222';
 const historicalBefore='e14d5e2c-e381-46b3-a27d-2f41e9c21249';
 const historicalV470='d4b614d4-1b59-47ec-be36-ad54a40e49f4';
@@ -41,7 +43,7 @@ const settings=(percent,phase='predeploy')=>({observability:config.observability
   ...config.queues.producers.map(b=>({name:b.binding,type:'queue',queue_name:b.queue})),
   ...config.workflows.map(b=>({name:b.binding,type:'workflow',workflow_name:b.name})),
   ...config.ai_search_namespaces.map(b=>({name:b.binding,type:'ai_search_namespace',namespace:b.namespace})),
-  ...config.ratelimits.map(b=>({name:b.name,type:'ratelimit',namespace_id:b.namespace_id,simple:b.simple})),
+  ...config.ratelimits.filter(b=>phase!=='predeploy'||b.name!==CATALOGUE_LIMITER.name).map(b=>({name:b.name,type:'ratelimit',namespace_id:b.namespace_id,simple:b.simple})),
   {name:'ASSETS',type:'assets'},{name:'AI',type:'ai'},{name:'fixture-secret-name',type:'secret_text'},
 ]});
 const patchVar=(s,name,text)=>({...s,bindings:s.bindings.map(b=>b.name===name?{...b,text}:b)});
@@ -82,8 +84,8 @@ test('other variables, binding identities, observability and migration gates are
 
 test('the verified complete binding set is mandatory before and after this code release',()=>{
   const old=settings('100'),next=settings('100','postdeploy');
-  assert.equal(validatePublicReleaseState(config,next,schema,'predeploy'),true);
-  assert.equal(validatePublicReleaseState(config,old,schema,'postdeploy'),true);
+  assert.throws(()=>validatePublicReleaseState(config,next,schema,'predeploy'),/PREDEPLOY_CATALOGUE_LIMITER_ALREADY_PRESENT/);
+  assert.throws(()=>validatePublicReleaseState(config,old,schema,'postdeploy'),/LIVE_BINDING_DRIFT/);
   for(const phase of ['predeploy','postdeploy']){
     const s=settings('100',phase);
     for(const b of s.bindings.filter(b=>!['plain_text','secret_text'].includes(b.type))){
@@ -91,7 +93,8 @@ test('the verified complete binding set is mandatory before and after this code 
     }
   }
   for(const phase of ['predeploy','postdeploy'])for(const patch of [{namespace_id:'wrong'},{simple:{limit:61,period:60}},{simple:{limit:60,period:10}},{type:'plain_text'}, {simple:undefined}]){
-    assert.throws(()=>validatePublicReleaseState(config,{...next,bindings:next.bindings.map(b=>b.name===SCHOLARSHIP_LIMITER.name?{...b,...patch}:b)},schema,phase),/LIVE_BINDING_DRIFT/);
+    const s=settings('100',phase);
+    assert.throws(()=>validatePublicReleaseState(config,{...s,bindings:s.bindings.map(b=>b.name===SCHOLARSHIP_LIMITER.name?{...b,...patch}:b)},schema,phase),/LIVE_BINDING_DRIFT/);
   }
   for(const patch of [{namespace_id:'wrong'},{simple:{limit:61,period:60}}]){
     assert.throws(()=>validatePublicReleaseState({...config,ratelimits:config.ratelimits.map(b=>b.name===SCHOLARSHIP_LIMITER.name?{...b,...patch}:b)},old,schema),/SCHOLARSHIP_BINDING_CONFIG_REQUIRED/);
@@ -130,6 +133,14 @@ function fakeApi(phase='predeploy',override=()=>undefined){
   const calls=[],s=settings('100',phase),versionId=phase==='predeploy'?before:after;
   const fn=async(url,options)=>{
     calls.push({url,options});
+    if(url.includes('/workers/scripts/hub-planner-auth-production/')){
+      const auth=url.endsWith('/subdomain')?{enabled:false,previews_enabled:false}
+        :url.endsWith('/deployments')?{deployments:[{created_on:'2026-10-12T00:00:00Z',versions:[{version_id:authId,percentage:100}]}]}
+        :url.endsWith('/versions/'+authId)?{id:authId,annotations:{'workers/tag':'s2-'+releaseSha},
+          resources:{bindings:[{name:'AUTH_DB',type:'d1',id:'4f42d86e-f924-4ecc-b3af-fc947b48810b'}]}}:null;
+      assert.ok(auth,'No unexpected Auth endpoint');
+      return {ok:true,json:async()=>({success:true,result:auth})};
+    }
     const forced=override(url,options,s,versionId);if(forced)return forced;
     const sql=options.body?JSON.parse(options.body).sql:null;
     const result=url.endsWith('/subdomain')?{enabled:false,previews_enabled:false}:url.endsWith('/settings')?s:url.endsWith('/query')?[{results:sql===ANNOUNCEMENT_SCHEMA_QUERY?announcementObjects:sql===ANNOUNCEMENT_LEDGER_QUERY?announcementLedger:sql===SCHOLARSHIP_SCHEMA_QUERY?scholarshipObjects:sql.includes("'0055_scholarships.sql'")?scholarshipLedger:sql.startsWith('PRAGMA')?schema:sql.includes('sqlite_schema')?objects:ledger,meta:{rows_written:0,changed_db:false}}]
@@ -140,12 +151,12 @@ function fakeApi(phase='predeploy',override=()=>undefined){
   };
   return {calls,fn};
 }
-const opts=(api,phase='predeploy')=>({phase,account:PUBLIC_RELEASE_ACCOUNT,token:'offline-fixture',beforeVersion:before,fetchImpl:api.fn});
+const opts=(api,phase='predeploy')=>({phase,account:PUBLIC_RELEASE_ACCOUNT,token:'offline-fixture',beforeVersion:before,releaseSha,fetchImpl:api.fn});
 
-test('state reader uses only Public metadata GETs and the fixed read-only schema queries',async()=>{
+test('state reader uses only Public and Auth metadata GETs and fixed Public schema queries',async()=>{
   for(const phase of ['predeploy','postdeploy']){
     const api=fakeApi(phase),r=await checkPublicReleaseState(config,opts(api,phase));
-    assert.equal(r.versionId,phase==='predeploy'?before:after);assert.equal(api.calls.length,11);
+    assert.equal(r.versionId,phase==='predeploy'?before:after);assert.equal(r.authVersionId,authId);assert.equal(api.calls.length,14);
     assert.ok(api.calls[0].url.endsWith('/workers/scripts/hub-planner-public-dev-api/subdomain'));
     for(const {url,options}of api.calls){
       assert.ok(url.startsWith(`https://api.cloudflare.com/client/v4/accounts/${PUBLIC_RELEASE_ACCOUNT}/`));
@@ -155,7 +166,7 @@ test('state reader uses only Public metadata GETs and the fixed read-only schema
         const sql=JSON.parse(options.body).sql;
         assert.ok(sql==='PRAGMA table_info(ai_documents)'||sql===ANNOUNCEMENT_SCHEMA_QUERY||sql===ANNOUNCEMENT_LEDGER_QUERY||sql===SCHOLARSHIP_SCHEMA_QUERY||sql===`SELECT name FROM d1_migrations WHERE name IN (${SCHOLARSHIP_MIGRATIONS.map(n=>`'${n}'`).join(',')})`||sql==="SELECT type,name,sql FROM sqlite_schema WHERE name IN ('ai_documents','ai_text_documents','ai_text_revisions','ai_text_revisions_document','ai_text_publication_source_guard')"||sql==="SELECT name FROM d1_migrations WHERE name IN ('0055_ai_document_index_segment_count.sql','0056_ai_text_document_revisions.sql')");
         assert.doesNotMatch(sql,/ALTER|INSERT|UPDATE|DELETE|DROP/i);
-      }else{assert.equal(options.method,'GET');assert.equal(options.body,undefined);assert.ok(url.includes('/workers/scripts/hub-planner-public-dev-api/'));}
+      }else{assert.equal(options.method,'GET');assert.equal(options.body,undefined);assert.match(url,/\/workers\/scripts\/hub-planner-(?:public-dev-api|auth-production)\//);}
     }
   }
 });
@@ -233,7 +244,7 @@ test('state reader fails closed on missing Scholarship schema, full filenames, o
   ]){
     const api=fakeApi(phase,(_url,options)=>options.body&&JSON.parse(options.body).sql.includes(query)?wrap(result):undefined);
     await assert.rejects(()=>checkPublicReleaseState(config,opts(api,phase)),/SCHOLARSHIP_|READ_ONLY_SCHEMA/);
-    assert.ok(!api.calls.some(c=>c.url.endsWith('/deployments')));
+    assert.ok(!api.calls.some(c=>c.url.includes('/hub-planner-public-dev-api/')&&c.url.endsWith('/deployments')));
   }
 });
 
@@ -290,7 +301,7 @@ test('historical v475 receipts remain intact without claiming deployment of prep
   for(const versionId of [before,historicalV474,historicalV476,historicalV477,after]){
     const api=fakeApi('predeploy',url=>url.endsWith('/deployments')?{ok:true,json:async()=>({success:true,result:{deployments:[{created_on:'2026-11-01T10:21:54Z',versions:[{version_id:versionId,percentage:100}]}]}})}:undefined);
     await assert.rejects(()=>checkPublicReleaseState(config,opts(api)),/UNREVIEWED_PREDEPLOY_VERSION/);
-    assert.ok(!api.calls.some(call=>call.url.includes('/versions/')));
+    assert.ok(!api.calls.some(call=>call.url.includes('/hub-planner-public-dev-api/versions/')));
   }
 });
 
@@ -454,7 +465,7 @@ test('0060 gate rejects missing/partial/writable metadata before traffic reads, 
   ]){
     const api=fakeApi(phase,(_url,options)=>options.body&&JSON.parse(options.body).sql===query?{ok:true,json:async()=>({success:true,result:[result]})}:undefined);
     await assert.rejects(()=>checkPublicReleaseState(config,opts(api,phase)),/ANNOUNCEMENT_0060_|READ_ONLY_ANNOUNCEMENT_SCHEMA/);
-    assert.ok(!api.calls.some(call=>call.url.endsWith('/deployments')));
+    assert.ok(!api.calls.some(call=>call.url.includes('/hub-planner-public-dev-api/')&&call.url.endsWith('/deployments')));
   }
 });
 
