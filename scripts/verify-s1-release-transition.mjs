@@ -1,4 +1,4 @@
-// Single reviewed S1 repository transition. Historical qualification is carried by its original Git blobs.
+// Exact S1 repository and serving-baseline transitions. Historical proof stays bound to its original Git blobs.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +7,8 @@ import { base as v4Root, historicalV472, verifyQualification, hash, wire, workfl
 
 export const transitionBase = 'a7cb28d17374cd7153ab0cf4431f6298b9b3eb6d';
 export const transitionTree = '3a027f369a43e40c1bedf59bdab5712f0292b7ee';
+export const servingBaselineBase = '165f1ea85efbd2d581c6f15d865243bc34f503ca';
+const servingBaselineTree = '54a24f4858a5774684d8f0130e99264c94afaf26';
 const legacyProofTest = 'tests/public-release-v2-rollout.test.mjs';
 const scope = new Map([
   [workflow, 'M'],
@@ -23,6 +25,19 @@ const scope = new Map([
   ['tests/release-assistant.test.mjs', 'M'],
   ['tests/s1-release-repository.test.mjs', 'A'],
   ['tests/v478-artifact-packaging.test.py', 'M'],
+]);
+const servingBaselineScope = new Map([
+  ['docs/public-release-baseline-906622a0.json', 'A'],
+  ['scripts/check-public-release-state.mjs', 'M'],
+  ['scripts/verify-s1-release-transition.mjs', 'M'],
+  ['tests/fixtures/hk2-release-freeze.mjs', 'M'],
+  [legacyProofTest, 'M'],
+  ['tests/s1-release-repository.test.mjs', 'M'],
+]);
+const transitionSpecs = new Map([
+  [transitionBase, { tree: transitionTree, scope, workflowBefore: '74046525912a53bbd81ed59c234684bac470cdb4', workflowChange: true }],
+  [servingBaselineBase, { tree: servingBaselineTree, scope: servingBaselineScope,
+    workflowBefore: '067db52f00006c0634901f87b52c2c9305451a75', workflowChange: false }],
 ]);
 const disposition = new Map([
   [workflow, 'active'],
@@ -42,26 +57,31 @@ const target = r => r?.id === appReleaseRepository.id && r.full_name === appRele
 const validId = n => Number.isSafeInteger(n) && n > 0;
 
 export function describeS1RepositoryTransition(head, runGit = git) {
-  require(sha.test(head || '') && rev(runGit, 'rev-list', '--parents', '-1', head) === head + ' ' + transitionBase &&
-    rev(runGit, 'rev-parse', transitionBase + '^{tree}') === transitionTree, 'EXACT_S1_REPOSITORY_BASE_REQUIRED');
+  require(sha.test(head || ''), 'EXACT_S1_REPOSITORY_BASE_REQUIRED');
+  const [commit, base, ...extra] = rev(runGit, 'rev-list', '--parents', '-1', head).split(' ');
+  const spec = transitionSpecs.get(base);
+  require(commit === head && extra.length === 0 && spec &&
+    rev(runGit, 'rev-parse', base + '^{tree}') === spec.tree, 'EXACT_S1_REPOSITORY_BASE_REQUIRED');
   const tree = rev(runGit, 'rev-parse', head + '^{tree}');
-  const raw = runGit('diff-tree', '--no-commit-id', '-r', '--raw', '-z', '--no-abbrev', '--no-renames', transitionBase, head, '--');
+  const raw = runGit('diff-tree', '--no-commit-id', '-r', '--raw', '-z', '--no-abbrev', '--no-renames', base, head, '--');
   const parts = raw.toString().split('\0');
-  require(sha.test(tree) && parts.pop() === '' && parts.length === 2 * scope.size, 'EXACT_S1_REPOSITORY_SCOPE_REQUIRED');
+  require(sha.test(tree) && parts.pop() === '' && parts.length === 2 * spec.scope.size, 'EXACT_S1_REPOSITORY_SCOPE_REQUIRED');
   const entries = {};
   for (let i = 0; i < parts.length; i += 2) {
     const [metadata, path] = parts.slice(i, i + 2);
     const match = /^:(000000|100644) 100644 ([a-f0-9]{40}) ([a-f0-9]{40}) ([AM])$/.exec(metadata);
-    require(match && scope.get(path) === match[4] && !Object.hasOwn(entries, path) &&
+    require(match && spec.scope.get(path) === match[4] && !Object.hasOwn(entries, path) &&
       (match[4] === 'A' ? match[1] === '000000' && match[2] === zero : match[1] === '100644' && match[2] !== zero) &&
       match[3] !== zero && match[3] !== match[2], 'EXACT_S1_REPOSITORY_ENTRY_REQUIRED');
     entries[path] = { before: match[2], after: match[3], status: match[4], beforeMode: match[1], afterMode: '100644' };
   }
   const workflowBlob = blob(runGit, head, workflow);
-  require(workflowBlob === entries[workflow].after &&
-    entries[workflow].before === '74046525912a53bbd81ed59c234684bac470cdb4', 'EXACT_S1_VALIDATION_WORKFLOW_REQUIRED');
+  require(spec.workflowChange
+    ? workflowBlob === entries[workflow]?.after && entries[workflow]?.before === spec.workflowBefore
+    : workflowBlob === spec.workflowBefore && blob(runGit, base, workflow) === spec.workflowBefore,
+    'EXACT_S1_VALIDATION_WORKFLOW_REQUIRED');
   return { originRepositoryId: 1126820605, repositoryId: appReleaseRepository.id, ownerId: releaseOwner.id,
-    base: transitionBase, v4Tree: transitionTree, historicalRoot: v4Root,
+    base, v4Tree: transitionTree, historicalRoot: v4Root,
     manifestSha256: '5244f64767e552c3789088cc3a39809be749f22eb6a5afa751edbd4b78d8c335',
     head, tree, diffSha256: hash(raw), entries, workflow, workflowBlob };
 }
@@ -84,19 +104,19 @@ export function verifyS1Checkout(env, event, runGit = git) {
     env.GITHUB_RUN_ATTEMPT === '1' && /^\d+$/.test(env.GITHUB_RUN_ID || ''), 'S1_VALIDATION_REPOSITORY_REQUIRED');
   const checkout = rev(runGit, 'rev-parse', 'HEAD');
   const parents = rev(runGit, 'rev-list', '--parents', '-1', checkout).split(' ');
-  require(sha.test(checkout) && parents[0] === checkout && parents.length === 3 && parents[1] === transitionBase &&
+  require(sha.test(checkout) && parents[0] === checkout && parents.length === 3 && transitionSpecs.has(parents[1]) &&
     sha.test(env.GITHUB_SHA || '') && env.GITHUB_WORKFLOW_SHA === env.GITHUB_SHA &&
     env.GITHUB_WORKFLOW_REF === appReleaseRepository.name + '/' + workflow + '@' + env.GITHUB_REF,
     'S1_VALIDATION_CHECKOUT_REQUIRED');
   const head = parents[2];
   const candidate = describeS1RepositoryTransition(head, runGit);
-  require(rev(runGit, 'rev-parse', checkout + '^{tree}') === candidate.tree &&
+  require(parents[1] === candidate.base && rev(runGit, 'rev-parse', checkout + '^{tree}') === candidate.tree &&
     blob(runGit, checkout, workflow) === candidate.workflowBlob, 'S1_VALIDATION_CHECKOUT_TREE_REQUIRED');
   const pr = event.pull_request;
   if (env.GITHUB_EVENT_NAME === 'pull_request') {
     require(validId(event.number) && env.GITHUB_REF === 'refs/pull/' + event.number + '/merge' &&
       target(pr?.base?.repo) && target(pr?.head?.repo) && pr.base.ref === 'main' &&
-      pr.base.sha === transitionBase && pr.head.sha === head, 'SAME_REPOSITORY_S1_PR_REQUIRED');
+      pr.base.sha === candidate.base && pr.head.sha === head, 'SAME_REPOSITORY_S1_PR_REQUIRED');
     return { candidate, checkout, head, activation: { event: 'pull_request', pr: event.number, checkout: null } };
   }
   require(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && checkout === env.GITHUB_SHA &&
@@ -119,7 +139,7 @@ export async function probeS1Validation(env, context, issuedAt, fetchImpl = fetc
   const [run, branch, catalog] = await Promise.all([
     get('/actions/runs/' + env.GITHUB_RUN_ID), get('/branches/main'), get('/actions/workflows?per_page=100'),
   ]);
-  const expectedMain = context.activation.event === 'pull_request' ? transitionBase : context.checkout;
+  const expectedMain = context.activation.event === 'pull_request' ? context.candidate.base : context.checkout;
   require(branch.name === 'main' && branch.commit?.sha === expectedMain && branch.protected === true, 'S1_PROTECTED_EXACT_MAIN_REQUIRED');
   require(String(run.id) === env.GITHUB_RUN_ID && run.run_attempt === 1 && run.event === context.activation.event &&
     run.head_sha === context.head && run.path === workflow && target(run.repository) && target(run.head_repository) &&
@@ -134,12 +154,12 @@ export async function probeS1Validation(env, context, issuedAt, fetchImpl = fetc
   }
   const pr = await get('/pulls/' + context.activation.pr);
   require(pr.number === context.activation.pr && pr.state === 'open' && target(pr.base?.repo) && target(pr.head?.repo) &&
-    pr.base.ref === 'main' && pr.base.sha === transitionBase && pr.head.sha === context.head &&
+    pr.base.ref === 'main' && pr.base.sha === context.candidate.base && pr.head.sha === context.head &&
     pr.merge_commit_sha === context.checkout, 'S1_LIVE_TEST_MERGE_REQUIRED');
   if (env.GITHUB_WORKFLOW_SHA !== context.checkout) {
     const eventMerge = await get('/git/commits/' + env.GITHUB_WORKFLOW_SHA);
     require(eventMerge.sha === env.GITHUB_WORKFLOW_SHA && eventMerge.tree?.sha === context.candidate.tree &&
-      equal(eventMerge.parents?.map(p => p.sha), [transitionBase, context.head]), 'S1_EVENT_WORKFLOW_TREE_REQUIRED');
+      equal(eventMerge.parents?.map(p => p.sha), [context.candidate.base, context.head]), 'S1_EVENT_WORKFLOW_TREE_REQUIRED');
   }
 }
 

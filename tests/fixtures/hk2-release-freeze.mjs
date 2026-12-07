@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { lstatSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { COURSE_FACETS_TRANSITION, HOSTNAME_TRANSITION, V478_BASELINE, CATALOGUE_S1_TRANSITION, S1_PRIVACY_TRANSITION } from '../../scripts/verify-public-baseline-transition.mjs';
 
 const guardPath = 'scripts/check-public-release-state.mjs';
@@ -56,6 +56,10 @@ export const s1RepositoryCutover = {
   }
 };
 
+export const s1ServingBaseline = JSON.parse(readFileSync(
+  new URL('../../docs/public-release-baseline-906622a0.json', import.meta.url), 'utf8',
+)).transition;
+
 export function readPreS1RepositoryTransitionFile(path) {
   return git('show', s1RepositoryCutover.base + ':' + path);
 }
@@ -95,7 +99,7 @@ export function assertHk2ReleaseFreeze(anchor, paths, { v477PinTransition = fals
   };
   if (v477PinTransition) assert.ok(paths.includes(guardPath));
   if (courseFacetsTransition) assert.ok(paths.includes('cloudflare'));
-  const transitions = [HOSTNAME_TRANSITION, V478_BASELINE.transition, CATALOGUE_S1_TRANSITION, S1_PRIVACY_TRANSITION, s1CleanV4, s1RepositoryCutover];
+  const transitions = [HOSTNAME_TRANSITION, V478_BASELINE.transition, CATALOGUE_S1_TRANSITION, S1_PRIVACY_TRANSITION, s1CleanV4, s1RepositoryCutover, s1ServingBaseline];
   const start = transitions.findIndex(t => t.base === anchor);
   let segmentAnchor = anchor;
   let segmentBlobs = expected;

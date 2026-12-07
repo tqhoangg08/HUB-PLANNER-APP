@@ -567,7 +567,7 @@ test('historical reviewed v470 baseline is backed by successful owner-approved r
 });
 
 test('predeploy accepts reviewed v478 and retains historical v469 provenance assertions',async()=>{
-  assert.equal(before,'65f4241b-b2ab-48db-ac3d-1c9d772bb981');
+  assert.equal(before,'906622a0-ca31-49dd-8a4d-27bcda817c70');
   const evidence=JSON.parse(readFileSync('docs/public-release-baseline-e14d5e2c.json','utf8'));
   assert.equal(evidence.version,historicalBefore);assert.equal(evidence.runId,'39923225777');
   assert.equal(evidence.sha,'d92dc81c658891cbb0a60a93393dcc7ff41adae5');
