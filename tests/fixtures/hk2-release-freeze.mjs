@@ -3,6 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { COURSE_FACETS_TRANSITION, HOSTNAME_TRANSITION, V478_BASELINE, CATALOGUE_S1_TRANSITION, S1_PRIVACY_TRANSITION } from '../../scripts/verify-public-baseline-transition.mjs';
 
+const catalogueS2Transition = JSON.parse(readFileSync(
+  new URL('../../docs/catalogue-s2-transition.json', import.meta.url), 'utf8',
+));
+
 const guardPath = 'scripts/check-public-release-state.mjs';
 const v477Guard = {
   before: '2b56893bcc93f4db3d766135727414777b6260d1',
@@ -99,7 +103,7 @@ export function assertHk2ReleaseFreeze(anchor, paths, { v477PinTransition = fals
   };
   if (v477PinTransition) assert.ok(paths.includes(guardPath));
   if (courseFacetsTransition) assert.ok(paths.includes('cloudflare'));
-  const transitions = [HOSTNAME_TRANSITION, V478_BASELINE.transition, CATALOGUE_S1_TRANSITION, S1_PRIVACY_TRANSITION, s1CleanV4, s1RepositoryCutover, s1ServingBaseline];
+  const transitions = [HOSTNAME_TRANSITION, V478_BASELINE.transition, CATALOGUE_S1_TRANSITION, S1_PRIVACY_TRANSITION, s1CleanV4, s1RepositoryCutover, s1ServingBaseline, catalogueS2Transition];
   const start = transitions.findIndex(t => t.base === anchor);
   let segmentAnchor = anchor;
   let segmentBlobs = expected;

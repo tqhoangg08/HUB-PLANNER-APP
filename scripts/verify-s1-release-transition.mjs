@@ -34,7 +34,30 @@ const servingBaselineScope = new Map([
   [legacyProofTest, 'M'],
   ['tests/s1-release-repository.test.mjs', 'M'],
 ]);
+const catalogueS2Base = '1cc2cccd70d39906cbe1385bcd7a4f94dda2a1fe';
+const catalogueS2Tree = 'def189da6e4620fce0f8d058922b9014b2b14855';
+const catalogueS2Scope = new Map([
+  ['cloudflare/auth-production-worker/src/auth-production.ts', 'M'],
+  ['cloudflare/worker-configuration.d.ts', 'M'],
+  ['cloudflare/worker/src/better-auth-identity.ts', 'M'],
+  ['cloudflare/worker/src/index.ts', 'M'],
+  ['cloudflare/wrangler.jsonc', 'M'],
+  ['docs/catalogue-s2-release.md', 'A'],
+  ['docs/catalogue-s2-transition.json', 'A'],
+  ['package.json', 'M'],
+  ['scripts/catalogue-s2-release.mjs', 'A'],
+  ['scripts/release-assistant.mjs', 'M'],
+  ['scripts/check-public-release-state.mjs', 'M'],
+  ['scripts/verify-s1-release-transition.mjs', 'M'],
+  ['tests/catalogue-s2-release.test.mjs', 'A'],
+  ['tests/catalogue-s2.test.mjs', 'A'],
+  ['tests/fixtures/hk2-release-freeze.mjs', 'M'],
+  [legacyProofTest, 'M'],
+  ['tests/s1-release-repository.test.mjs', 'M'],
+]);
 const transitionSpecs = new Map([
+  [catalogueS2Base, { tree: catalogueS2Tree, scope: catalogueS2Scope,
+    workflowBefore: '067db52f00006c0634901f87b52c2c9305451a75', workflowChange: false }],
   [transitionBase, { tree: transitionTree, scope, workflowBefore: '74046525912a53bbd81ed59c234684bac470cdb4', workflowChange: true }],
   [servingBaselineBase, { tree: servingBaselineTree, scope: servingBaselineScope,
     workflowBefore: '067db52f00006c0634901f87b52c2c9305451a75', workflowChange: false }],

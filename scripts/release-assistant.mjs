@@ -58,7 +58,7 @@ export function createIO(api,store) {
   const config=readConfig();
   const io={...store,now:()=>Date.now(),print:console.log,confirm,target:async()=>verifyTarget(),snapshot:id=>snapshot(api,id),
     production:phase=>checkPublicReleaseState(config,{phase,account:PUBLIC_RELEASE_ACCOUNT,
-      token:process.env.CLOUDFLARE_API_TOKEN,beforeVersion:phase==='postdeploy'?PUBLIC_RELEASE_PREDEPLOY_VERSION:undefined}),
+      token:process.env.CLOUDFLARE_API_TOKEN,releaseSha:git(['rev-parse','HEAD']),beforeVersion:phase==='postdeploy'?PUBLIC_RELEASE_PREDEPLOY_VERSION:undefined}),
     summary:(s,run)=>console.log(`PUBLIC ONLY | Owner=${s.user.login} (${s.user.id})\nSHA=${s.branch.commit.sha}\nCommit=${JSON.stringify(git(['show','-s','--format=%s',s.branch.commit.sha]))}\nChanges=https://github.com/${REPO}/compare/${s.previousRelease.sha}...${s.branch.commit.sha}\nCI=${runUrl(validateCI(s))}\nWorker=${config.name}\nVersion=${s.live.versionId}; traffic=100%; bindings/schema/ledger=PASS\nEnvironment=${ENV}; policy=${policyDigest(s)}\n${run?`Run=${runUrl(run.id)}\n`:''}Auth Worker isolated; no migrations/backfill.`),
     dispatchValidation:async sha=>{
       if((await api('/branches/main')).commit.sha!==sha) fail('MAIN_CHANGED');

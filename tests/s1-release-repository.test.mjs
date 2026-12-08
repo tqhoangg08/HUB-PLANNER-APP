@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import './catalogue-s2-release.test.mjs';
+import './catalogue-s2.test.mjs';
 import { appReleaseRepository, legacyReleaseRepository, selectReleaseRepository } from '../scripts/release-repository.mjs';
 import { describeS1RepositoryTransition, probeS1Validation, transitionBase, servingBaselineBase } from '../scripts/verify-s1-release-transition.mjs';
 import { s1RepositoryCutover, s1ServingBaseline } from './fixtures/hk2-release-freeze.mjs';
@@ -43,9 +45,7 @@ test('clean repository release guard rejects wrong repository, missing owner rev
 });
 
 test('S1 candidate scope and historical freeze bind exact before and after blobs', () => {
-  const parts = rev('rev-list', '--parents', '-1', 'HEAD').split(' ');
-  const head = parts.includes(servingBaselineBase) ? '9506a87e85bad19409cac6ff5d8dc518a356cade'
-    : parts.length === 3 ? parts[2] : parts[0];
+  const head = '9506a87e85bad19409cac6ff5d8dc518a356cade';
   const candidate = describeS1RepositoryTransition(head);
   assert.equal(candidate.base, transitionBase);
   assert.equal(Object.keys(candidate.entries).length, 14);
@@ -59,8 +59,7 @@ test('S1 candidate scope and historical freeze bind exact before and after blobs
 });
 
 test('serving baseline authorizes exactly the new pin and preserves the historical gate', () => {
-  const parts = rev('rev-list', '--parents', '-1', 'HEAD').split(' ');
-  const head = parts.length === 3 ? parts[2] : parts[0];
+  const head = '42e2b007384c9be7963d25159aab3b40ef3a6a0b';
   const candidate = describeS1RepositoryTransition(head);
   assert.equal(candidate.base, servingBaselineBase);
   assert.equal(Object.keys(candidate.entries).length, 6);

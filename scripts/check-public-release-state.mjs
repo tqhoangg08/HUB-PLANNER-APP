@@ -3,6 +3,7 @@ import {appendFileSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import ts from 'typescript';
 import {isDeepStrictEqual} from 'node:util';
+import {validateCatalogueLimiter,verifyServingCatalogueAuth} from './catalogue-s2-release.mjs';
 import {validateScholarshipReleaseSchema,SCHOLARSHIP_MIGRATIONS,SCHOLARSHIP_SCHEMA_QUERY} from './scholarship-release-schema.mjs';
 import {validateAnnouncementReleaseSchema,ANNOUNCEMENT_SCHEMA_QUERY,ANNOUNCEMENT_LEDGER_QUERY} from './announcement-release-schema.mjs';
 const canonicalObservability=o=>({enabled:o?.enabled??false,head_sampling_rate:o?.head_sampling_rate??1,redact_query_string:o?.redact_query_string??false,
@@ -41,6 +42,7 @@ export function validatePublicReleaseState(config,settings,schema,phase='predepl
   const live=settings.bindings,vars=liveVariables(live);
   const limiter=config.ratelimits?.filter(b=>b.name===SCHOLARSHIP_LIMITER.name);
   if(limiter?.length!==1||!isDeepStrictEqual(limiter[0],SCHOLARSHIP_LIMITER))throw Error('SCHOLARSHIP_BINDING_CONFIG_REQUIRED');
+  const rateLimits=validateCatalogueLimiter(config,live,phase);
   validateRolloutVariables(vars,phase);
   for(const [key,value]of Object.entries(config.vars||{})) {
     if(vars[key]!==(key==='AI_ADVISOR_V2_CANARY_PERCENT'?expectedPercent:value))throw Error('LIVE_VARIABLE_DRIFT');
@@ -48,7 +50,7 @@ export function validatePublicReleaseState(config,settings,schema,phase='predepl
   const expected=[...(config.d1_databases||[]).map(b=>[b.binding,'d1',b.database_id]),...(config.r2_buckets||[]).map(b=>[b.binding,'r2_bucket',b.bucket_name]),
     ...(config.services||[]).map(b=>[b.binding,'service',b.service]),...(config.queues?.producers||[]).map(b=>[b.binding,'queue',b.queue]),
     ...(config.workflows||[]).map(b=>[b.binding,'workflow',b.name]),...(config.ai_search_namespaces||[]).map(b=>[b.binding,'ai_search_namespace',b.namespace]),
-    ...(config.ratelimits||[]).map(b=>[b.name,'ratelimit',b.namespace_id]),[config.assets.binding,'assets'],[config.ai.binding,'ai']];
+    ...rateLimits.map(b=>[b.name,'ratelimit',b.namespace_id]),[config.assets.binding,'assets'],[config.ai.binding,'ai']];
   for(const [name,type,identity]of expected) {
     const b=live.find(b=>b.name===name&&b.type===type);
     if(!b||identity!==undefined&&![b.id,b.bucket_name,b.service,b.queue_name,b.workflow_name,b.namespace,b.namespace_id].includes(identity))throw Error('LIVE_BINDING_DRIFT');
@@ -83,7 +85,7 @@ export function validateTextFirstReleaseSchema(schema,objects,ledger){
   if(table.length!==1||!sqlIdentity(table[0].sql).includes(sqlIdentity(check)))throw Error('0055_SEGMENT_CHECK_DRIFT');
   return true;
 }
-export async function checkPublicReleaseState(config,{account,token,phase='predeploy',beforeVersion,fetchImpl=fetch}={}){
+export async function checkPublicReleaseState(config,{account,token,phase='predeploy',beforeVersion,releaseSha,fetchImpl=fetch}={}){
   phasePercent(phase);
   if(config.name!=='hub-planner-public-dev-api'||config.main!=='worker/src/index.ts'||account!==PUBLIC_RELEASE_ACCOUNT
     ||config.d1_databases?.length!==1||config.d1_databases[0].binding!=='DB'||config.d1_databases[0].database_id!==PUBLIC_RELEASE_DB
@@ -106,6 +108,7 @@ export async function checkPublicReleaseState(config,{account,token,phase='prede
   const worker=`workers/scripts/${config.name}`;
   const subdomain=await cf(`${worker}/subdomain`);
   if(subdomain.enabled!==false||subdomain.previews_enabled!==false)throw Error('PUBLIC_LIVE_HOSTNAMES_NOT_DISABLED');
+  const authVersionId=await verifyServingCatalogueAuth(cf,releaseSha);
   const settings=await cf(`${worker}/settings`);
   const [schema]=await cf(`d1/database/${PUBLIC_RELEASE_DB}/query`,{sql:'PRAGMA table_info(ai_documents)'});
   if(!Array.isArray(schema?.results)||schema.meta?.rows_written>0||schema.meta?.changed_db===true)throw Error('READ_ONLY_SCHEMA_UNVERIFIED');
@@ -135,7 +138,7 @@ export async function checkPublicReleaseState(config,{account,token,phase='prede
   // Settings can describe a latest upload while traffic still serves another
   // version. Check every configured variable/resource in the serving bindings.
   validatePublicReleaseState(config,{bindings:serving.resources?.bindings,observability:settings.observability},schema.results,phase);
-  return {phase,versionId};
+  return {phase,versionId,authVersionId};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
@@ -144,8 +147,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
     const phase=args[0]==='--postdeploy'?'postdeploy':'predeploy';
     const parsed=ts.parseConfigFileTextToJson('cloudflare/wrangler.jsonc',readFileSync('cloudflare/wrangler.jsonc','utf8'));
     if(parsed.error)throw Error('CONFIG_PARSE_FAILED');
-    const result=await checkPublicReleaseState(parsed.config,{phase,account:process.env.CLOUDFLARE_ACCOUNT_ID,token:process.env.CLOUDFLARE_API_TOKEN,beforeVersion:process.env.PUBLIC_RELEASE_VERSION_BEFORE});
+    const result=await checkPublicReleaseState(parsed.config,{phase,account:process.env.CLOUDFLARE_ACCOUNT_ID,token:process.env.CLOUDFLARE_API_TOKEN,beforeVersion:process.env.PUBLIC_RELEASE_VERSION_BEFORE,releaseSha:process.env.GITHUB_SHA});
     if(phase==='predeploy'&&process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,`public_version_before=${result.versionId}\n`);
+    console.log(`CATALOGUE_AUTH_VERSION=${result.authVersionId}`);
     console.log(`PUBLIC_LIVE_STATE_GATE=PASS; PHASE=${phase}; PUBLIC_VERSION=${result.versionId}`);
   }catch(e){const reason=/^[A-Z0-9_]+$/.test(e.message)?e.message:'PREFLIGHT_UNVERIFIED';console.error(`PUBLIC_LIVE_STATE_GATE=BLOCKED; REASON=${reason}; OWNER_REVIEW_REQUIRED`);process.exitCode=1;}
 }

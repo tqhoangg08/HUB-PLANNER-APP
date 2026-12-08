@@ -77,6 +77,7 @@ import {
   handleBetterAuthMeRequest,
   requireBetterAuthStaff,
   requireBetterAuthSession,
+  requireBetterAuthCatalogueSession,
   type BetterAuthIdentityEnv,
 } from './better-auth-identity.ts';
 import {
@@ -241,6 +242,7 @@ type WorkerEnv = ScholarshipEnv & Env & StaffAuthEnv & BetterAuthIdentityEnv & S
   AUTH_SERVICE_PROXY_ENABLED?: string;
   EVENT_CANDIDATE_EXTENSION_ORIGINS?: string;
   AUTH_INGRESS_IP_RATE_LIMIT?: RateLimit;
+  CATALOGUE_ACCOUNT_RATE_LIMIT?: RateLimit;
   ASSETS: Fetcher;
   NOTIFICATION_JOBS_ENABLED?: string;
   NOTIFICATION_JOBS_MODE?: string;
@@ -2477,15 +2479,33 @@ const worker = {
     const revalidate = String(request.headers.get('Cache-Control') || '').includes('no-cache');
 
     if (isCoursesPath) {
+      const privateHeaders = { ...cors, 'Cache-Control': 'private, no-store', 'CDN-Cache-Control': 'no-store' };
+      try {
+        const identity = await requireBetterAuthCatalogueSession(request, env);
+        // Count both aliases and every query variant under the same authenticated account.
+        const limit = await env.CATALOGUE_ACCOUNT_RATE_LIMIT?.limit({ key: identity.userId });
+        if (limit?.success === false) {
+          return json({ error: 'Quá nhiều yêu cầu. Vui lòng thử lại sau.' }, 429, privateHeaders);
+        }
+        if (limit?.success !== true) throw new Error('Catalogue limiter unavailable');
+      } catch (error) {
+        const status = error instanceof BetterAuthIdentityError ? error.status : 503;
+        return json({
+          error: status === 401 ? 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.'
+            : status === 403 ? 'Không có quyền truy cập.' : 'Dịch vụ catalogue tạm thời chưa sẵn sàng.',
+        }, status, privateHeaders);
+      }
+
       // Marked clients use browser no-store on ordinary reads and refresh=1 for a forced read.
       const courseBypassesCache = forceRefresh || (revalidate && request.headers.get('X-Hub-Catalogue-Cache') !== 'v1');
       const courseCacheAllowed = canCacheCourseRequest(requestUrl);
       const edgeUrl = new URL(request.url);
-      edgeUrl.pathname = '/__hub_cache/compatible-catalogue-v1' + edgeUrl.pathname;
+      edgeUrl.pathname = '/__hub_cache/authenticated-catalogue-v1' + edgeUrl.pathname;
       const edgeRequest = new Request(edgeUrl, { headers: request.headers });
       const forClient = (response: Response) => {
         const headers = new Headers(response.headers);
         headers.set('Cache-Control', 'private, no-store');
+        headers.set('CDN-Cache-Control', 'no-store');
         return new Response(response.body, { status: response.status, headers });
       };
       try {
@@ -2507,10 +2527,7 @@ const worker = {
         return forClient(response);
       } catch (error) {
         console.error('course_query_failed', error);
-        return json({ error: 'Không tải được danh sách môn.' }, 500, {
-          ...cors,
-          'Cache-Control': 'private, no-store',
-        });
+        return json({ error: 'Không tải được danh sách môn.' }, 500, privateHeaders);
       }
     }
 

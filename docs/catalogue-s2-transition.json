@@ -1,0 +1,30 @@
+{
+  "base": "1cc2cccd70d39906cbe1385bcd7a4f94dda2a1fe",
+  "protectedBlobs": {
+    "cloudflare/auth-production-worker/src/auth-production.ts": {
+      "before": "bd9872591f0f0a5f489bb0d892106129286a950f",
+      "after": "904281d0da68e272b6eb3e59a1d7bac8573c3538"
+    },
+    "cloudflare/worker-configuration.d.ts": {
+      "before": "8a839f631f987a7cad9c2fc0332078dc54735316",
+      "after": "a334c7b2985e805978ac21d879963e8a1fb48852"
+    },
+    "cloudflare/worker/src/better-auth-identity.ts": {
+      "before": "a3e547e2354a147904622ed360be4129569760e9",
+      "after": "e05d9cae96816ca5ab4a0e42a7d524382518872c"
+    },
+    "cloudflare/worker/src/index.ts": {
+      "before": "26c206c79b985b2f4e7e81fcda4e817f5df415d9",
+      "after": "3877c3d0d032df6b4ae040e0c4419d2c756498fa"
+    },
+    "cloudflare/wrangler.jsonc": {
+      "before": "09acf5307b8ae1912f0fd4264af68df9ef2314ae",
+      "after": "2bcbc12c40c5799301c7fe2d3afdfd9007663493"
+    },
+    "scripts/check-public-release-state.mjs": {
+      "before": "fa72bb499ba431bbe168941fbaed21a8515731c3",
+      "after": "bcaef068ca13551567a4a9ca914d8ec1b0be5f1c"
+    }
+  },
+  "authorizesDeployment": false
+}

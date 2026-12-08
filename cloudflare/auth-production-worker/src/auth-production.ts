@@ -1602,13 +1602,50 @@ async function resolveSessionRole(
   return { role: null, canonicalUserResolved: true };
 }
 
+async function resolveCatalogueSessionRole(
+  env: AuthRuntimeEnv,
+  session: { user: { id: string; email: string; emailVerified?: boolean } },
+): Promise<{ role: EffectiveRole | null; canonicalUserResolved: boolean }> {
+  // The ID columns on the three tables are unique. Keep policy in one D1 snapshot.
+  const row = await env.AUTH_DB.prepare(
+    `SELECT u.email, u.email_verified, i.user_id AS internal_id,
+            i.status, i.expires_at, r.role
+       FROM auth_user AS u
+       LEFT JOIN app_internal_accounts AS i ON i.user_id = u.id
+       LEFT JOIN app_user_roles AS r ON r.user_id = u.id
+      WHERE u.id = ?1`,
+  ).bind(session.user.id).first<{
+    email: string;
+    email_verified: number;
+    internal_id: string | null;
+    status: string | null;
+    expires_at: string | null;
+    role: string | null;
+  }>();
+  if (!row || normalizeEmail(row.email) !== normalizeEmail(session.user.email)) {
+    return { role: null, canonicalUserResolved: false };
+  }
+  if (row.internal_id && (row.status !== 'active' || (row.expires_at && row.expires_at <= new Date().toISOString()))) {
+    return { role: null, canonicalUserResolved: true };
+  }
+  const verifiedStudent = Number(row.email_verified) === 1
+    && session.user.emailVerified !== false && isStudentEmail(row.email);
+  return { role: effectiveRole(row.role) ?? (verifiedStudent ? 'user' : null), canonicalUserResolved: true };
+}
+
 export async function handleInternalSession(
   request: Request,
   env: AuthRuntimeEnv,
   auth: ReturnType<typeof createAuthForProfile>,
   requireStaff: boolean,
+  catalogue = false,
 ): Promise<Response> {
-  const session = await betterAuthSession(auth, request);
+  const session = catalogue
+    ? await auth.api.getSession({
+        headers: request.headers,
+        query: { disableCookieCache: true, disableRefresh: true },
+      })
+    : await betterAuthSession(auth, request);
   if (!session?.user?.id) {
     logInternalAuthDecision({
       SESSION_FOUND: false,
@@ -1620,7 +1657,9 @@ export async function handleInternalSession(
     return jsonResponse({ error: "Chưa đăng nhập." }, 401);
   }
 
-  const { role, canonicalUserResolved } = await resolveSessionRole(env, session, requireStaff);
+  const { role, canonicalUserResolved } = catalogue
+    ? await resolveCatalogueSessionRole(env, session)
+    : await resolveSessionRole(env, session, requireStaff);
   if (!role) {
     logInternalAuthDecision({
       SESSION_FOUND: true,
@@ -2349,6 +2388,12 @@ export async function handleAuthRuntimeRequest(
 
     if (url.pathname === "/health") {
       return jsonResponse({ ok: true, service: profile.serviceName });
+    }
+    if (url.pathname === "/internal/auth/catalogue-session") {
+      if (request.method !== "GET" || url.hostname !== "auth-service.internal") {
+        return jsonResponse({ error: "Not found." }, 404);
+      }
+      return await handleInternalSession(request, env, auth, false, true);
     }
     if (url.pathname === "/internal/auth/session" && request.method === "GET") {
       return handleInternalSession(request, env, auth, false);
