@@ -17,6 +17,7 @@ test('only the pinned catalogue binding is excluded from the previous serving co
   }
   for (const ratelimits of [[], [CATALOGUE_LIMITER, CATALOGUE_LIMITER],
     [CATALOGUE_LIMITER, { ...CATALOGUE_LIMITER, name: 'other' }],
+    [{ ...CATALOGUE_LIMITER, namespace_id: '45871913' }],
     [{ ...CATALOGUE_LIMITER, simple: { limit: 97, period: 60 } }]]) {
     assert.throws(() => validateCatalogueLimiter({ ratelimits }, [], 'postdeploy'), /CATALOGUE_LIMITER_CONFIG_DRIFT/);
   }

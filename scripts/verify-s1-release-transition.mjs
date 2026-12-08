@@ -55,7 +55,20 @@ const catalogueS2Scope = new Map([
   [legacyProofTest, 'M'],
   ['tests/s1-release-repository.test.mjs', 'M'],
 ]);
+const catalogueS2NamespaceBase = '2e5ca19d3c25db90f6a65c40499ebf3e9d904a05';
+const catalogueS2NamespaceTree = 'e8b7278a3014a0a483840a02b0f9b9d890a312bf';
+const catalogueS2NamespaceScope = new Map([
+  ['cloudflare/wrangler.jsonc', 'M'],
+  ['docs/catalogue-s2-namespace-transition.json', 'A'],
+  ['docs/catalogue-s2-release.md', 'M'],
+  ['scripts/catalogue-s2-release.mjs', 'M'],
+  ['scripts/verify-s1-release-transition.mjs', 'M'],
+  ['tests/catalogue-s2-release.test.mjs', 'M'],
+  ['tests/fixtures/hk2-release-freeze.mjs', 'M'],
+]);
 const transitionSpecs = new Map([
+  [catalogueS2NamespaceBase, { tree: catalogueS2NamespaceTree, scope: catalogueS2NamespaceScope,
+    workflowBefore: '067db52f00006c0634901f87b52c2c9305451a75', workflowChange: false }],
   [catalogueS2Base, { tree: catalogueS2Tree, scope: catalogueS2Scope,
     workflowBefore: '067db52f00006c0634901f87b52c2c9305451a75', workflowChange: false }],
   [transitionBase, { tree: transitionTree, scope, workflowBefore: '74046525912a53bbd81ed59c234684bac470cdb4', workflowChange: true }],

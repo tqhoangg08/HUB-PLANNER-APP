@@ -10,8 +10,10 @@ ordinary operations (list, facets, detail and refresh in each of two tabs).
 Previous replay used the 11-course repository fixture. One import made 44 GETs.
 Two tabs or a two-page-per-code replay made 88 GETs. This is the candidate's
 supported burst envelope. Larger imports and different browser behavior have
-not been characterized in production. Confirm namespace 45871913 is unused
-in the live account before any release request.
+not been characterized in production. Namespace 45871915 is dedicated to
+this limiter. The earlier candidate used 45871913, which the 2026-12-08 live
+inventory found on the Public Preview Worker. Verify that 45871915 is still
+unused elsewhere in the live account before requesting the Public release.
 
 The Cloudflare account snapshot on 2026-12-07 at about 16:58 UTC+7 was 2.32M of
 5M reads consumed and 32.77k of 100k writes. The remaining 2.68M reads was below

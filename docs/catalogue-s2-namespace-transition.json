@@ -1,0 +1,12 @@
+{
+  "base": "2e5ca19d3c25db90f6a65c40499ebf3e9d904a05",
+  "protectedBlobs": {
+    "cloudflare/wrangler.jsonc": {
+      "before": "2bcbc12c40c5799301c7fe2d3afdfd9007663493",
+      "after": "1a2624420f82d10a5f803e32a53fee85760d4d8d"
+    }
+  },
+  "previousNamespace": "45871913",
+  "catalogueNamespace": "45871915",
+  "authorizesDeployment": false
+}
