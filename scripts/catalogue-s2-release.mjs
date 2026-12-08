@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 export const CATALOGUE_LIMITER = Object.freeze({
   name: 'CATALOGUE_ACCOUNT_RATE_LIMIT',
-  namespace_id: '45871913',
+  namespace_id: '45871915',
   simple: Object.freeze({ limit: 96, period: 60 }),
 });
 
